@@ -398,6 +398,7 @@ function renderMore() {
       <button data-act="netStart">${svg('balanca')}Património inicial</button>
     </div>
     <div class="menu">
+      <button data-act="xlImport">${svg('tabela')}Importar dados do Excel (2026)</button>
       <button data-act="exportJSON">${svg('download')}Guardar cópia de segurança</button>
       <label>${svg('upload')}Restaurar cópia de segurança<input id="importFile" type="file" accept=".json,application/json" hidden></label>
       <button data-act="exportCSV">${svg('tabela')}Exportar movimentos (CSV para Excel)</button>
@@ -610,6 +611,30 @@ const actions = {
 
   // Metas e dados
   limits: openLimitsSheet,
+  // Dados do Excel guardados encriptados no site: só quem tem o código os consegue abrir
+  xlImport: () => openSheet(`
+    <div class="sheet-top"><button class="link" data-act="close">Cancelar</button><h2>Importar do Excel</h2><span style="min-width:70px"></span></div>
+    <span class="muted" style="font-size:14px">Escreve o código que recebeste. Os movimentos de 2026 substituem os dados que estão agora na app.</span>
+    <label class="field">Código<input id="xlCode" autocapitalize="characters" autocomplete="off" placeholder="XXXX-XXXX-XXXX" style="text-transform:uppercase;letter-spacing:.08em"></label>
+    <button class="btn" data-act="xlDo">Importar</button>`),
+  xlDo: async (el) => {
+    const code = document.getElementById('xlCode').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length < 12) return toast('O código tem 12 letras e números.');
+    el.disabled = true; el.textContent = 'A importar…';
+    try {
+      const f = await (await fetch('dados-2026.enc.json', { cache: 'no-cache' })).json();
+      const b64 = (x) => Uint8Array.from(atob(x), (c) => c.charCodeAt(0));
+      const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']);
+      const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(f.salt), iterations: f.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(f.iv) }, key, b64(f.data));
+      const d = JSON.parse(new TextDecoder().decode(plain));
+      data = Object.assign(emptyData(), d); save(); closeSheet(); ui.month = ymOf(today()); go('home');
+      toast(`${d.tx.length} movimentos importados`);
+    } catch (err) {
+      el.disabled = false; el.textContent = 'Importar';
+      toast('Código errado ou ficheiro indisponível.');
+    }
+  },
   netStart: () => openSheet(`
     <div class="sheet-top"><button class="link" data-act="close">Cancelar</button><h2>Património inicial</h2><button class="link" data-act="saveNetStart">Guardar</button></div>
     <span class="muted" style="font-size:14px">Quanto tinhas antes de começares a usar a app: contas, poupanças e investimentos, menos dívidas. A partir daí, a app soma as receitas e tira as despesas.</span>
