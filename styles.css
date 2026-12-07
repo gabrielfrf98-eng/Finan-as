@@ -257,3 +257,9 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
 .ytbl tr.off td { color: var(--text-2); }
 .ytbl tfoot td { font-weight: 700; border-bottom: 0; }
 .ytbl td.neg { color: var(--expense); }
+
+/* ----- Fixos e transitados (v1.5) ----- */
+.tag { font-style: normal; font-size: 10.5px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); padding: 1px 6px; border-radius: 6px; }
+.item.sug { cursor: pointer; }
+.item.sug input { width: 20px; height: 20px; accent-color: var(--accent); flex-shrink: 0; }
+.field select { background-image: none; }

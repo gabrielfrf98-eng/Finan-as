@@ -60,7 +60,9 @@ const CATS = {
     { id: 'salario', name: 'Salário', icon: 'mala', color: '#1E9E5A' },
     { id: 'extra', name: 'Rendimentos extra', icon: 'mais', color: '#F59E0B' },
     { id: 'rendinvest', name: 'Investimentos', icon: 'grafico', color: '#8B5CF6' },
-    { id: 'outras', name: 'Outras receitas', icon: 'presente', color: '#8E8E99' }
+    { id: 'outras', name: 'Outras receitas', icon: 'presente', color: '#8E8E99' },
+    // O que sobrou do mês anterior: fica registado mas NÃO conta como receita (a app já transporta o saldo)
+    { id: 'transitado', name: 'Saldo transitado', icon: 'repetir', color: '#8E8E99' }
   ],
   // Poupança: dinheiro que sai do disponível mas continua a ser teu (conta para o património)
   saving: [
@@ -83,7 +85,7 @@ const GOAL_COLORS = ['#2F6FEB', '#1E9E5A', '#F59E0B', '#E5484D', '#8B5CF6', '#14
 
 /* ---------- Dados ---------- */
 const KEY = 'financas-v1';
-const emptyData = () => ({ tx: [], goals: [], limits: { total: 0, cats: {} }, netStart: 0 });
+const emptyData = () => ({ tx: [], goals: [], limits: { total: 0, cats: {} }, netStart: 0, fixed: [], fixedLog: {} });
 let data = load();
 
 function load() {
@@ -129,9 +131,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 /* ---------- Cálculos ---------- */
 const txOfMonth = (ym) => data.tx.filter((t) => ymOf(t.date) === ym);
+const isCarry = (t) => t.type === 'income' && t.cat === 'transitado';
 function totals(ym) {
   let inc = 0, exp = 0, sav = 0;
   for (const t of txOfMonth(ym)) {
+    if (isCarry(t)) continue;
     if (t.type === 'income') inc += t.amount;
     else if (t.type === 'saving') sav += t.amount;
     else exp += t.amount;
@@ -140,11 +144,11 @@ function totals(ym) {
   return { inc, exp, sav, bal: inc - exp - sav, rate: inc > 0 ? Math.round((sav / inc) * 100) : null };
 }
 // Efeito de um movimento no dinheiro disponível
-const flow = (t) => (t.type === 'income' ? t.amount : -t.amount);
+const flow = (t) => (isCarry(t) ? 0 : t.type === 'income' ? t.amount : -t.amount);
 // Património no fim de um dia (inclusive): valor inicial + receitas − despesas (a poupança continua a ser tua)
 function netWorthAt(iso) {
   let v = data.netStart || 0;
-  for (const t of data.tx) if (t.date <= iso) v += t.type === 'income' ? t.amount : t.type === 'expense' ? -t.amount : 0;
+  for (const t of data.tx) if (t.date <= iso && !isCarry(t)) v += t.type === 'income' ? t.amount : t.type === 'expense' ? -t.amount : 0;
   return v;
 }
 // Total posto de parte (poupança + investimentos + contribuições diretas nos objetivos) até um dia
@@ -216,14 +220,20 @@ function txItem(t) {
     const ic = g ? { icon: 'alvo', color: g.color } : c;
     return `<button class="item" data-act="editTx" data-id="${t.id}">
       ${catIcon(ic)}
-      <span class="t"><b>${esc(t.desc || (g ? g.name : c.name))}</b><span>${g ? 'Poupança · objetivo' : esc(c.name)}</span></span>
+      <span class="t"><b>${esc(t.desc || (g ? g.name : c.name))}</b><span>${g ? 'Poupança · objetivo' : esc(c.name)}${t.fixed ? ' · <i class="tag">Fixo</i>' : ''}</span></span>
       <span class="amt num" style="color:var(--accent)">${eur(t.amount)}</span>
     </button>`;
   }
+  if (isCarry(t)) return `<button class="item" data-act="editTx" data-id="${t.id}">
+    ${catIcon(c)}
+    <span class="t"><b>${esc(t.desc || c.name)}</b><span>Não conta como receita</span></span>
+    <span class="amt num muted">${eur(t.amount)}</span>
+  </button>`;
   const isInc = t.type === 'income';
+  const tag = t.fixed ? ' · <i class="tag">Fixo</i>' : '';
   return `<button class="item" data-act="editTx" data-id="${t.id}">
     ${catIcon(c)}
-    <span class="t"><b>${esc(t.desc || c.name)}</b><span>${esc(c.name)}</span></span>
+    <span class="t"><b>${esc(t.desc || c.name)}</b><span>${esc(c.name)}${tag}</span></span>
     <span class="amt num ${isInc ? 'pos' : ''}">${eur(isInc ? t.amount : -t.amount, { sign: true })}</span>
   </button>`;
 }
@@ -240,7 +250,8 @@ function renderHome() {
   let html = header('Início', monthLabel(ym), monthNav()) + viewSeg();
 
   html += `<section class="card hero" aria-label="Resumo do mês">
-    <div><div class="label">Disponível este mês</div><div class="big num">${eur(T.bal)}</div></div>
+    <div><div class="label">Disponível este mês</div><div class="big num">${eur(T.bal)}</div>
+      <div class="label" style="margin-top:4px">Acumulado desde janeiro: <b class="num" style="color:#fff">${eur(Array.from({ length: Number(ym.slice(5)) }, (_, i) => totals(`${ym.slice(0, 4)}-${pad(i + 1)}`).bal).reduce((a, b) => a + b, 0))}</b></div></div>
     <div class="hero-grid">
       <div><span class="label">Receitas</span><span class="v num inc">${eur(T.inc, { decimals: false })}</span></div>
       <div><span class="label">Despesas</span><span class="v num exp">${eur(T.exp, { decimals: false })}</span></div>
@@ -548,6 +559,7 @@ function renderMore() {
   view.innerHTML = header('Mais', 'Definições e dados') + `
     <div class="menu">
       <button data-act="limits">${svg('alvo')}Metas mensais</button>
+      <button data-act="fixedList">${svg('repetir')}Fixos mensais${data.fixed.length ? ` <span class="muted" style="margin-left:auto">${data.fixed.length}</span>` : ''}</button>
       <button data-act="netStart">${svg('balanca')}Património inicial</button>
     </div>
     <div class="menu">
@@ -561,7 +573,7 @@ function renderMore() {
       <button data-act="demo">${svg('magia')}Carregar dados de exemplo</button>
       <button class="danger" data-act="wipe">${svg('lixo', 'style="color:var(--expense)"')}Apagar todos os dados</button>
     </div>
-    <p class="note">Finanças · versão 1.4</p>`;
+    <p class="note">Finanças · versão 1.5</p>`;
   document.getElementById('importFile').addEventListener('change', importJSON);
 }
 
@@ -606,6 +618,7 @@ function drawTxSheet() {
       <button class="sav ${d.type === 'saving' ? 'on' : ''}" data-act="txType" data-t="saving">Poupança</button>
     </div>
     <div class="amount num ${d.type === 'income' ? 'pos' : ''}" style="${d.type === 'saving' ? 'color:var(--accent)' : ''}" aria-live="polite">${eur(cents)}</div>
+    ${d.type === 'income' && d.cat === 'transitado' ? `<span class="muted" style="font-size:13px;text-align:center;margin-top:-10px">O saldo do mês anterior fica registado, mas não conta como receita. A app já soma os meses sozinha.</span>` : ''}
     ${d.type === 'saving' ? `<span class="muted" style="font-size:13px;text-align:center;margin-top:-10px">Não conta como despesa: continua a fazer parte do teu património.${data.goals.length ? ' Podes ligá-la a um objetivo.' : ''}</span>` : ''}
     <div class="cats" role="group" aria-label="Categoria">${list.map((c) => `
       <button class="cat" data-act="txCat" data-id="${c.id}" aria-pressed="${d.cat === c.id && !d.goal}" style="${d.cat === c.id && !d.goal ? `border-color:${c.color}` : ''}">
@@ -668,6 +681,107 @@ function openLimitsSheet() {
   `);
 }
 const parseEuro = (s) => { const n = parseFloat(String(s || '').replace(/\s|€/g, '').replace(/\./g, '').replace(',', '.')); return isFinite(n) && n > 0 ? Math.round(n * 100) : 0; };
+
+/* ---------- Fixos mensais ---------- */
+// Cada fixo: { id, type, cat, amount, desc, day, goal? }. data.fixedLog['2026-12'] = ids já lançados nesse mês.
+const fixKey = (o) => `${o.type}|${o.cat}|${(o.desc || '').trim().toLowerCase()}`;
+const dayOf = (ym, day) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${pad(Math.min(day, new Date(y, m, 0).getDate()))}`; };
+function launchFixed(force = false) {
+  const ym = ymOf(today()), d = Number(today().slice(8));
+  const log = (data.fixedLog[ym] = data.fixedLog[ym] || []);
+  let n = 0;
+  for (const f of data.fixed) {
+    if (log.includes(f.id) || (!force && (f.day > d || (f.from && ym < f.from)))) continue;
+    const t = { id: uid(), type: f.type, cat: f.cat, amount: f.amount, desc: f.desc, date: dayOf(ym, f.day), created: new Date().toISOString(), fixed: f.id };
+    if (f.goal) t.goal = f.goal;
+    data.tx.push(t); log.push(f.id); n++;
+  }
+  if (n) save();
+  return n;
+}
+// Se este mês já tem um movimento igual, conta o fixo como lançado (evita duplicados)
+function markIfPresent(f) {
+  const ym = ymOf(today());
+  const same = (t) => t.type === f.type && t.cat === f.cat && (!t.desc || !f.desc || fixKey(t) === fixKey(f) || t.amount === f.amount);
+  if (txOfMonth(ym).some(same)) (data.fixedLog[ym] = data.fixedLog[ym] || []).includes(f.id) || data.fixedLog[ym].push(f.id);
+  else f.from = addMonths(ym, 1); // um fixo novo começa no mês seguinte (ou com "Lançar já")
+}
+// Sugestões: a mesma categoria (e tipo) em pelo menos 3 dos últimos 4 meses com registos
+function suggestFixed() {
+  const months = [...new Set(data.tx.map((t) => ymOf(t.date)))].sort().slice(-4);
+  const ck = (o) => `${o.type}|${o.cat}`;
+  const have = new Set(data.fixed.map(ck)), groups = {};
+  for (const t of data.tx) {
+    if (!months.includes(ymOf(t.date)) || isCarry(t) || t.fixed) continue;
+    const k = ck(t);
+    if (have.has(k)) continue;
+    const g = (groups[k] = groups[k] || { t, desc: '', months: new Set(), vals: [], byM: {} });
+    g.months.add(ymOf(t.date));
+    g.byM[ymOf(t.date)] = (g.byM[ymOf(t.date)] || 0) + t.amount;
+    if (t.date >= g.t.date) g.t = t;
+    if (t.desc && t.date >= (g.descDate || '')) { g.desc = t.desc; g.descDate = t.date; }
+  }
+  return Object.values(groups).filter((g) => g.months.size >= Math.min(3, months.length)).map((g) => {
+    const vals = Object.values(g.byM), last = g.byM[[...g.months].sort().pop()];
+    const ord = [...g.months].sort(), prev = g.byM[ord[ord.length - 2]];
+    return { type: g.t.type, cat: g.t.cat, desc: g.desc, amount: last, day: Number(g.t.date.slice(8)), goal: g.t.goal, varies: Math.abs(last - prev) / Math.max(last, prev) > 0.1, n: g.months.size };
+  }).sort((a, b) => a.varies - b.varies || b.amount - a.amount);
+}
+function fixedRow(f) {
+  const c = catById(f.cat);
+  const sign = f.type === 'income' ? '+' : f.type === 'saving' ? '' : '−';
+  return `<button class="item" data-act="fixedEdit" data-id="${f.id}">${catIcon(c)}
+    <span class="t"><b>${esc(f.desc || c.name)}</b><span>${esc(c.name)} · dia ${f.day}</span></span>
+    <span class="amt num" style="color:${f.type === 'income' ? 'var(--income)' : f.type === 'saving' ? 'var(--accent)' : 'var(--text)'}">${sign}${eur(f.amount)}</span></button>`;
+}
+function openFixedList() {
+  const ym = ymOf(today()), log = data.fixedLog[ym] || [];
+  const pending = data.fixed.filter((f) => !log.includes(f.id));
+  const tot = (k) => data.fixed.filter((f) => f.type === k).reduce((a, f) => a + f.amount, 0);
+  openSheet(`
+    <div class="sheet-top"><button class="link" data-act="close">Fechar</button><h2>Fixos mensais</h2><button class="link" data-act="fixedNew">Novo</button></div>
+    <span class="muted" style="font-size:14px">São lançados sozinhos no dia indicado de cada mês, quando abres a app. Depois podes ajustar o valor no próprio movimento.</span>
+    ${data.fixed.length ? `<div class="list">${data.fixed.map(fixedRow).join('')}</div>
+      <div class="ygrid" style="background:var(--card-2);border-radius:14px;padding:12px">
+        <div><span>Gastos fixos/mês</span><b class="num neg">${eur(tot('expense'))}</b></div>
+        <div><span>Poupança fixa/mês</span><b class="num" style="color:var(--accent)">${eur(tot('saving'))}</b></div></div>` : `<div class="empty" style="padding:12px">Ainda não tens fixos.</div>`}
+    <button class="btn secondary" data-act="fixedSuggest">${svg('magia', 'style="width:18px;height:18px;vertical-align:-3px;margin-right:6px"')}Sugerir a partir do histórico</button>
+    ${pending.length ? `<button class="btn" data-act="fixedLaunch">Lançar já ${pending.length === 1 ? 'o fixo' : `os ${pending.length} fixos`} de ${MONTHS[Number(ym.slice(5)) - 1]}</button>` : data.fixed.length ? `<span class="muted" style="font-size:13px;text-align:center">Os fixos de ${MONTHS[Number(ym.slice(5)) - 1]} já estão lançados.</span>` : ''}
+  `);
+}
+function openFixedForm(f) {
+  const isNew = !f;
+  f = f || { type: 'expense', cat: 'servicos', amount: 0, desc: '', day: 1 };
+  const opts = (type) => CATS[type].map((c) => `<option value="${c.id}" ${c.id === f.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  openSheet(`
+    <div class="sheet-top"><button class="link" data-act="fixedList">Voltar</button><h2>${isNew ? 'Novo fixo' : 'Editar fixo'}</h2><button class="link" data-act="fixedSave">Guardar</button></div>
+    <div class="seg seg3" role="group" aria-label="Tipo">
+      ${[['expense', 'Despesa', 'exp'], ['income', 'Receita', 'inc'], ['saving', 'Poupança', 'sav']].map(([k, l, cl]) => `<button class="${cl} ${f.type === k ? 'on' : ''}" data-act="fixedType" data-t="${k}">${l}</button>`).join('')}
+    </div>
+    <label class="field">Descrição<input id="fxDesc" value="${esc(f.desc)}" placeholder="Ex.: Ginásio" maxlength="60"></label>
+    <div class="row2">
+      <label class="field">Valor (€)<input id="fxAmount" inputmode="decimal" value="${f.amount ? (f.amount / 100).toFixed(2).replace('.', ',') : ''}" placeholder="0,00"></label>
+      <label class="field">Dia do mês<input id="fxDay" inputmode="numeric" value="${f.day}" maxlength="2"></label>
+    </div>
+    <label class="field">Categoria<select id="fxCat">${opts(f.type)}</select></label>
+    <button class="btn" data-act="fixedSave">Guardar</button>
+    ${isNew ? '' : `<button class="btn danger" data-act="fixedDel">Apagar fixo</button>`}
+  `, (s) => { s.dataset.id = f.id || ''; s.dataset.type = f.type; });
+}
+function openFixedSuggest() {
+  const sug = suggestFixed();
+  ui.sug = sug;
+  openSheet(`
+    <div class="sheet-top"><button class="link" data-act="fixedList">Voltar</button><h2>Sugestões</h2><span style="min-width:70px"></span></div>
+    ${sug.length ? `<span class="muted" style="font-size:14px">Movimentos que se repetem quase todos os meses. Os que variam muito de valor vêm desmarcados.</span>
+      <div class="list">${sug.map((g, i) => { const c = catById(g.cat); return `<label class="item sug">
+        <input type="checkbox" data-sug="${i}" ${g.varies ? '' : 'checked'}>
+        ${catIcon(c)}<span class="t"><b>${esc(g.desc || c.name)}</b><span>${esc(c.name)} · ${g.n} meses${g.varies ? ' · valor varia' : ''}</span></span>
+        <span class="amt num">${eur(g.amount)}</span></label>`; }).join('')}</div>
+      <button class="btn" data-act="fixedAddSug">Adicionar selecionados</button>`
+    : `<div class="empty">Não encontrei movimentos que se repitam todos os meses. Precisas de pelo menos 3 meses de registos.</div>`}
+  `);
+}
 
 /* ---------- Avisos ---------- */
 let toastTimer;
@@ -768,6 +882,37 @@ const actions = {
 
   // Metas e dados
   limits: openLimitsSheet,
+  fixedList: openFixedList,
+  fixedNew: () => openFixedForm(),
+  fixedEdit: (el) => openFixedForm(data.fixed.find((f) => f.id === el.dataset.id)),
+  fixedSuggest: openFixedSuggest,
+  fixedType: (el) => {
+    const s = sheetEl.querySelector('.sheet'); s.dataset.type = el.dataset.t;
+    s.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b === el));
+    document.getElementById('fxCat').innerHTML = CATS[el.dataset.t].map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  },
+  fixedSave: () => {
+    const s = sheetEl.querySelector('.sheet');
+    const amount = parseEuro(document.getElementById('fxAmount').value);
+    const day = Math.min(31, Math.max(1, parseInt(document.getElementById('fxDay').value, 10) || 1));
+    if (!amount) return toast('Indica o valor.');
+    const f = { id: s.dataset.id || uid(), type: s.dataset.type, cat: document.getElementById('fxCat').value, amount, desc: document.getElementById('fxDesc').value.trim(), day };
+    const i = data.fixed.findIndex((x) => x.id === f.id);
+    i >= 0 ? (data.fixed[i] = f) : (data.fixed.push(f), markIfPresent(f));
+    save(); openFixedList(); toast('Fixo guardado');
+  },
+  fixedDel: () => {
+    const id = sheetEl.querySelector('.sheet').dataset.id;
+    if (!confirm('Apagar este fixo? Os movimentos já lançados ficam.')) return;
+    data.fixed = data.fixed.filter((f) => f.id !== id); save(); openFixedList();
+  },
+  fixedAddSug: () => {
+    const picks = [...sheetEl.querySelectorAll('[data-sug]:checked')].map((i) => ui.sug[Number(i.dataset.sug)]);
+    if (!picks.length) return toast('Escolhe pelo menos um.');
+    for (const g of picks) { const f = { id: uid(), type: g.type, cat: g.cat, amount: g.amount, desc: g.desc, day: g.day || 1 }; if (g.goal) f.goal = g.goal; data.fixed.push(f); markIfPresent(f); }
+    save(); openFixedList(); toast(`${picks.length} fixos adicionados`);
+  },
+  fixedLaunch: () => { const n = launchFixed(true); closeSheet(); render(); toast(`${n} fixos lançados`); },
   // Dados do Excel guardados encriptados no site: só quem tem o código os consegue abrir
   xlImport: () => openSheet(`
     <div class="sheet-top"><button class="link" data-act="close">Cancelar</button><h2>Importar do Excel</h2><span style="min-width:70px"></span></div>
@@ -785,7 +930,7 @@ const actions = {
       const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(f.salt), iterations: f.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(f.iv) }, key, b64(f.data));
       const d = JSON.parse(new TextDecoder().decode(plain));
-      data = Object.assign(emptyData(), d); save(); closeSheet(); ui.month = ymOf(today()); go('home');
+      data = Object.assign(emptyData(), d); migrate(); save(); closeSheet(); ui.month = ymOf(today()); go('home');
       toast(`${d.tx.length} movimentos importados`);
     } catch (err) {
       el.disabled = false; el.textContent = 'Importar';
@@ -843,7 +988,7 @@ function importJSON(e) {
     const d = JSON.parse(txt);
     if (!Array.isArray(d.tx) || !Array.isArray(d.goals)) throw new Error();
     if (!confirm(`Restaurar ${d.tx.length} movimentos e ${d.goals.length} objetivos? Os dados atuais serão substituídos.`)) return;
-    data = Object.assign(emptyData(), d); save(); go('home'); toast('Cópia restaurada');
+    data = Object.assign(emptyData(), d); migrate(); save(); go('home'); toast('Cópia restaurada');
   }).catch(() => toast('Este ficheiro não é uma cópia válida.'));
 }
 
@@ -906,8 +1051,42 @@ function loadDemo() {
   if (!data.netStart) data.netStart = 500000;
 }
 
+/* ---------- Migrações ---------- */
+// v1.5: separa os "resultados transitados" das Outras Receitas importadas do Excel (pelas fórmulas de cada folha)
+function migrate() {
+  data.fixed = data.fixed || []; data.fixedLog = data.fixedLog || {};
+  if (data.migr15) return;
+  const T = 'transitado', O = 'outras';
+  const MAP = {
+    xl202601003: [[16845, T, 'Resultados transitados'], [29605, O, 'Venda do iPhone']],
+    xl202602015: [[38011, T, 'Resultados transitados']], xl202603026: [[5411, T, 'Resultados transitados']],
+    xl202605047: [[15832, T, 'Resultados transitados']], xl202606058: [[19595, T, 'Resultados transitados']],
+    xl202607068: [[19729, T, 'Resultados transitados']], xl202608079: [[5489, T, 'Resultados transitados']],
+    xl202609088: [[16787, T, 'Resultados transitados'], [348, O, 'Outras receitas']],
+    xl202610099: [[44867, T, 'Resultados transitados'], [29674, O, 'Outras receitas']],
+    xl202611111: [[65243, T, 'Resultados transitados'], [1856, O, 'Outras receitas'], [12500, O, 'Outras receitas']],
+    xl202612122: [[74938, T, 'Resultados transitados']]
+  };
+  let changed = false;
+  for (const [id, parts] of Object.entries(MAP)) {
+    const i = data.tx.findIndex((t) => t.id === id && t.cat === O && t.amount === parts.reduce((a, p) => a + p[0], 0));
+    if (i < 0) continue;
+    const t = data.tx[i];
+    data.tx.splice(i, 1, ...parts.map((p, k) => ({ ...t, id: k ? `${id}-${k}` : id, amount: p[0], cat: p[1], desc: p[2] })));
+    changed = true;
+  }
+  // o transitado de janeiro é dinheiro que já tinhas antes de 2026: passa a ser o património inicial
+  if (changed && !data.netStart) data.netStart = 16845;
+  data.migr15 = true; save();
+}
+
 /* ---------- Arranque ---------- */
+migrate();
+const launched = launchFixed();
 render();
+if (launched) setTimeout(() => toast(`${launched} ${launched === 1 ? 'fixo lançado' : 'fixos lançados'} para ${MONTHS[new Date().getMonth()]}`), 600);
+// ao voltar à app noutro dia, lança os fixos que entretanto chegaram
+document.addEventListener('visibilitychange', () => { if (!document.hidden && launchFixed()) render(); });
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r && r.update()).catch(() => {}));
   // quando uma versão nova da app fica ativa, recarrega uma vez para a mostrar
