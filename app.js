@@ -43,28 +43,24 @@ const svg = (name, extra = '') => `<svg viewBox="0 0 24 24" aria-hidden="true" $
 
 /* ---------- Categorias ---------- */
 const CATS = {
+  // Categorias iguais às das folhas mensais do Excel
   expense: [
-    { id: 'casa', name: 'Casa', icon: 'casa', color: '#2F6FEB' },
+    { id: 'casa', name: 'Habitação', icon: 'casa', color: '#2F6FEB' },
     { id: 'alimentacao', name: 'Alimentação', icon: 'carrinho', color: '#1E9E5A' },
-    { id: 'restaurantes', name: 'Restaurantes', icon: 'talheres', color: '#E5484D' },
-    { id: 'transportes', name: 'Transportes', icon: 'carro', color: '#F59E0B' },
-    { id: 'saude', name: 'Saúde', icon: 'saude', color: '#EC4899' },
-    { id: 'lazer', name: 'Lazer', icon: 'estrela', color: '#8B5CF6' },
-    { id: 'subscricoes', name: 'Subscrições', icon: 'repetir', color: '#14B8A6' },
-    { id: 'compras', name: 'Compras', icon: 'saco', color: '#F97316' },
-    { id: 'educacao', name: 'Educação', icon: 'livro', color: '#6366F1' },
+    { id: 'transportes', name: 'Transporte', icon: 'carro', color: '#F59E0B' },
     { id: 'servicos', name: 'Serviços', icon: 'raio', color: '#0EA5E9' },
+    { id: 'saude', name: 'Saúde', icon: 'saude', color: '#EC4899' },
+    { id: 'educacao', name: 'Educação', icon: 'livro', color: '#6366F1' },
+    { id: 'lazer', name: 'Lazer', icon: 'estrela', color: '#8B5CF6' },
     { id: 'vestuario', name: 'Vestuário', icon: 'camisola', color: '#D946EF' },
     { id: 'seguros', name: 'Seguros', icon: 'escudo', color: '#64748B' },
     { id: 'outros', name: 'Outros', icon: 'pontos', color: '#8E8E99' }
   ],
   income: [
     { id: 'salario', name: 'Salário', icon: 'mala', color: '#1E9E5A' },
-    { id: 'bolsas', name: 'Bolsas', icon: 'chapeu', color: '#2F6FEB' },
-    { id: 'extra', name: 'Extra', icon: 'mais', color: '#F59E0B' },
-    { id: 'juros', name: 'Juros', icon: 'percent', color: '#14B8A6' },
+    { id: 'extra', name: 'Rendimentos extra', icon: 'mais', color: '#F59E0B' },
     { id: 'rendinvest', name: 'Investimentos', icon: 'grafico', color: '#8B5CF6' },
-    { id: 'outras', name: 'Outras', icon: 'presente', color: '#8E8E99' }
+    { id: 'outras', name: 'Outras receitas', icon: 'presente', color: '#8E8E99' }
   ],
   // Poupança: dinheiro que sai do disponível mas continua a ser teu (conta para o património)
   saving: [
@@ -72,9 +68,17 @@ const CATS = {
     { id: 'investimentos', name: 'Investimentos', icon: 'grafico', color: '#8B5CF6' }
   ]
 };
+// Categorias antigas (só para mostrar movimentos registados antes)
+const LEGACY = [
+  { id: 'restaurantes', name: 'Restaurantes', icon: 'talheres', color: '#E5484D' },
+  { id: 'subscricoes', name: 'Subscrições', icon: 'repetir', color: '#14B8A6' },
+  { id: 'compras', name: 'Compras', icon: 'saco', color: '#F97316' },
+  { id: 'bolsas', name: 'Bolsas', icon: 'chapeu', color: '#2F6FEB' },
+  { id: 'juros', name: 'Juros', icon: 'percent', color: '#14B8A6' }
+];
 const SAVE_COLOR = '#2F6FEB';
 const TYPE_LABEL = { expense: 'Despesa', income: 'Receita', saving: 'Poupança' };
-const catById = (id) => [...CATS.expense, ...CATS.income, ...CATS.saving].find((c) => c.id === id) || CATS.expense[CATS.expense.length - 1];
+const catById = (id) => [...CATS.expense, ...CATS.income, ...CATS.saving, ...LEGACY].find((c) => c.id === id) || CATS.expense[CATS.expense.length - 1];
 const GOAL_COLORS = ['#2F6FEB', '#1E9E5A', '#F59E0B', '#E5484D', '#8B5CF6', '#14B8A6', '#EC4899'];
 
 /* ---------- Dados ---------- */
@@ -408,7 +412,7 @@ function renderMore() {
       <button data-act="demo">${svg('magia')}Carregar dados de exemplo</button>
       <button class="danger" data-act="wipe">${svg('lixo', 'style="color:var(--expense)"')}Apagar todos os dados</button>
     </div>
-    <p class="note">Finanças · versão 1.2</p>`;
+    <p class="note">Finanças · versão 1.3</p>`;
   document.getElementById('importFile').addEventListener('change', importJSON);
 }
 
