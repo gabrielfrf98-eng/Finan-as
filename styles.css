@@ -221,3 +221,39 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
 .nw .draw { stroke-dasharray: 1000; animation: draw 1.2s ease both; }
 .nw .draw[stroke-dasharray="4 4"] { animation: none; stroke-dasharray: 4 4; }
 @keyframes draw { from { stroke-dashoffset: 1000; } to { stroke-dashoffset: 0; } }
+
+/* ----- Painel anual (v1.4) ----- */
+.ybars { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 3px; height: 170px; }
+.ycol { border: 0; background: transparent; border-radius: 8px; padding: 4px 0 2px; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.ycol.on { background: var(--card-2); }
+.ystack { flex: 1; width: 100%; display: flex; gap: 2px; align-items: flex-end; justify-content: center; }
+.ystack > i { width: 9px; border-radius: 3px 3px 0 0; transform-origin: bottom; animation: grow .6s ease both; }
+.ystack > i.split { display: flex; flex-direction: column; overflow: hidden; }
+.ystack > i.split b { display: block; min-height: 0; }
+.ym { font-size: 11px; color: var(--text-2); }
+.ycol.on .ym { color: var(--text); font-weight: 700; }
+.ydetail { background: var(--card-2); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.ygrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.ygrid div { display: flex; flex-direction: column; }
+.ygrid span { font-size: 12px; color: var(--text-2); }
+.ygrid b { font-size: 16px; }
+.ins { display: flex; flex-direction: column; gap: 12px; }
+.ins > div { display: flex; gap: 12px; align-items: flex-start; }
+.ins svg { width: 20px; height: 20px; flex-shrink: 0; color: var(--accent); margin-top: 1px; }
+.ins p { margin: 0; font-size: 14px; line-height: 1.4; }
+.ycats { display: flex; flex-direction: column; gap: 14px; }
+.ycat { display: flex; gap: 12px; align-items: center; }
+.ycat-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ycat-main .row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+.ycat-main .row.muted { font-size: 12px; }
+.ycat-main .track { height: 6px; }
+.spark { width: 60px; height: 22px; flex-shrink: 0; }
+.ytbl-wrap { overflow-x: auto; margin: 0 -4px; }
+.ytbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.ytbl th { font-size: 11px; font-weight: 600; color: var(--text-2); text-align: right; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.ytbl td { text-align: right; padding: 8px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ytbl th:first-child, .ytbl td:first-child { text-align: left; }
+.ytbl tbody tr { cursor: pointer; }
+.ytbl tr.off td { color: var(--text-2); }
+.ytbl tfoot td { font-weight: 700; border-bottom: 0; }
+.ytbl td.neg { color: var(--expense); }

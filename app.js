@@ -191,7 +191,7 @@ function insight(ym) {
 }
 
 /* ---------- Estado da interface ---------- */
-const ui = { tab: 'home', month: ymOf(today()), sel: null, filter: 'all', q: '' };
+const ui = { tab: 'home', view: 'month', year: Number(today().slice(0, 4)), ySel: null, month: ymOf(today()), sel: null, filter: 'all', q: '' };
 const view = document.getElementById('view');
 const sheetEl = document.getElementById('sheet');
 
@@ -229,9 +229,15 @@ function txItem(t) {
 }
 
 /* ---------- Ecrã: Início ---------- */
+// Seletor Mês / Ano no topo do Início
+const viewSeg = () => `<div class="seg" role="group" aria-label="Vista">
+  <button class="${ui.view === 'month' ? 'on' : ''}" data-act="view" data-v="month">Mês</button>
+  <button class="${ui.view === 'year' ? 'on' : ''}" data-act="view" data-v="year">Ano</button></div>`;
+
 function renderHome() {
+  if (ui.view === 'year') return renderYear();
   const ym = ui.month, T = totals(ym), cats = byCategory(ym);
-  let html = header('Início', monthLabel(ym), monthNav());
+  let html = header('Início', monthLabel(ym), monthNav()) + viewSeg();
 
   html += `<section class="card hero" aria-label="Resumo do mês">
     <div><div class="label">Disponível este mês</div><div class="big num">${eur(T.bal)}</div></div>
@@ -301,6 +307,149 @@ function renderHome() {
     html += `<section class="card"><div class="card-head"><h2>Objetivos</h2><button class="link" data-act="tab" data-tab="goals">Ver todos</button></div>
       ${data.goals.slice(0, 3).map((g) => progress(g.name, goalCurrent(g), g.target).replace(/background:var\(--(income|warn|expense)\)/, `background:${g.color}`)).join('')}</section>`;
   }
+  view.innerHTML = html;
+}
+
+/* ---------- Ecrã: Painel anual ---------- */
+function renderYear() {
+  const Y = ui.year, nowYm = ymOf(today()), isCur = Y === Number(nowYm.slice(0, 4));
+  const months = Array.from({ length: 12 }, (_, i) => `${Y}-${pad(i + 1)}`);
+  const V = months.map((m) => ({ m, ...totals(m), has: txOfMonth(m).length > 0 }));
+  const live = V.filter((v) => v.has);
+  const sum = (k, arr = V) => arr.reduce((a, v) => a + v[k], 0);
+  const inc = sum('inc'), exp = sum('exp'), sav = sum('sav'), bal = inc - exp - sav;
+  const n = live.length || 1;
+  const rate = inc > 0 ? Math.round((sav / inc) * 100) : null;
+  const P = months.map((m) => totals(`${Y - 1}${m.slice(4)}`)); // ano anterior, para comparar
+  const prevExp = P.reduce((a, v) => a + v.exp, 0), prevInc = P.reduce((a, v) => a + v.inc, 0);
+  const pct = (a, b) => (b > 0 ? Math.round(((a - b) / b) * 100) : null);
+  const yearNav = `<div class="month-nav">
+    <button class="icon-btn" data-act="year" data-d="-1" aria-label="Ano anterior">${svg('setaE')}</button>
+    <button class="icon-btn" data-act="year" data-d="1" aria-label="Ano seguinte">${svg('setaD')}</button></div>`;
+  let html = header('Início', `Ano de ${Y}`, yearNav) + viewSeg();
+
+  if (!live.length) {
+    view.innerHTML = html + `<section class="card empty"><b>Sem movimentos em ${Y}.</b><span>Muda de ano com as setas ou regista movimentos.</span></section>`;
+    return;
+  }
+
+  // 1. Resumo do ano
+  const dExp = pct(exp, prevExp);
+  html += `<section class="card hero" aria-label="Resumo do ano">
+    <div><div class="label">Saldo acumulado em ${Y}</div><div class="big num">${eur(bal)}</div>
+      <div class="label" style="margin-top:4px">${live.length} ${live.length === 1 ? 'mês' : 'meses'} com registos${dExp !== null ? ` · gastos ${dExp >= 0 ? '+' : ''}${dExp}% vs ${Y - 1}` : ''}</div></div>
+    <div class="hero-grid">
+      <div><span class="label">Receitas</span><span class="v num inc">${eur(inc, { decimals: false })}</span></div>
+      <div><span class="label">Gastos</span><span class="v num exp">${eur(exp, { decimals: false })}</span></div>
+      <div><span class="label">Poupado${rate === null ? '' : ' · ' + rate + '%'}</span><span class="v num sav">${eur(sav, { decimals: false })}</span></div>
+    </div></section>`;
+
+  // 2. Mês a mês (barras) com detalhe do mês tocado
+  const max = Math.max(1, ...V.flatMap((v) => [v.inc, v.exp + v.sav]));
+  const sel = ui.ySel && months.includes(ui.ySel) ? ui.ySel : (isCur ? nowYm : live[live.length - 1].m);
+  const S = V.find((v) => v.m === sel);
+  const avgExp = sum('exp', live) / n;
+  const dAvg = pct(S.exp, avgExp);
+  html += `<section class="card"><div class="card-head"><h2>Mês a mês</h2>
+      <div class="key"><span><i style="background:var(--income)"></i>Receitas</span><span><i style="background:var(--expense)"></i>Gastos</span><span><i style="background:var(--accent)"></i>Poupança</span></div></div>
+    <div class="ybars" role="group" aria-label="Receitas, gastos e poupança por mês. Toca num mês para ver o detalhe">${V.map((v, i) => `
+      <button class="ycol ${v.m === sel ? 'on' : ''}" data-act="ySel" data-m="${v.m}" aria-label="${cap(MONTHS[i])}: receitas ${eur(v.inc)}, gastos ${eur(v.exp)}, poupança ${eur(v.sav)}">
+        <span class="ystack">
+          <i style="height:${(v.inc / max) * 100}%;background:var(--income)"></i>
+          <i class="split" style="height:${((v.exp + v.sav) / max) * 100}%"><b style="flex:${v.sav};background:var(--accent)"></b><b style="flex:${v.exp};background:var(--expense)"></b></i>
+        </span>
+        <span class="ym">${MONTHS[i].slice(0, 1).toUpperCase()}</span>
+      </button>`).join('')}</div>
+    <div class="ydetail">
+      <div class="card-head"><b>${cap(MONTHS[Number(sel.slice(5)) - 1])}</b>${S.has ? `<button class="link" data-act="openMonth" data-m="${sel}">Abrir mês</button>` : ''}</div>
+      ${S.has ? `<div class="ygrid">
+        <div><span>Receitas</span><b class="num pos">${eur(S.inc)}</b></div>
+        <div><span>Gastos</span><b class="num neg">${eur(S.exp)}</b></div>
+        <div><span>Poupança</span><b class="num" style="color:var(--accent)">${eur(S.sav)}</b></div>
+        <div><span>Saldo</span><b class="num">${eur(S.bal, { sign: true })}</b></div>
+      </div>
+      ${dAvg !== null && live.length > 1 ? `<span class="muted" style="font-size:13px">Gastos ${Math.abs(dAvg) < 3 ? 'em linha com a' : dAvg > 0 ? `${dAvg}% acima da` : `${-dAvg}% abaixo da`} média do ano (${eur(avgExp, { decimals: false })}).</span>` : ''}`
+      : `<span class="muted" style="font-size:13px">Sem movimentos neste mês.</span>`}
+    </div></section>`;
+
+  // 3. Acumulado ao longo do ano, com projeção até dezembro
+  let cI = 0, cO = 0, cS = 0;
+  const lastIdx = isCur ? Number(nowYm.slice(5)) - 1 : 11;
+  const C = V.slice(0, lastIdx + 1).map((v) => { cI += v.inc; cO += v.exp + v.sav; cS += v.sav; return { i: cI, o: cO, s: cS, b: cI - cO }; });
+  // ritmo: média dos últimos 3 meses com registos
+  const recent = live.filter((v) => months.indexOf(v.m) <= lastIdx).slice(-3);
+  const r = (k) => recent.reduce((a, v) => a + v[k], 0) / (recent.length || 1);
+  const rem = 11 - lastIdx;
+  const proj = rem > 0 ? { i: cI + r('inc') * rem, o: cO + (r('exp') + r('sav')) * rem, s: cS + r('sav') * rem } : null;
+  const top = Math.max(1, cI, cO, proj ? Math.max(proj.i, proj.o) : 0);
+  const W = 320, H = 150, pd = 8;
+  const x = (i) => pd + (i * (W - 2 * pd)) / 11;
+  const y = (v) => H - pd - (v / top) * (H - 2 * pd);
+  const path = (k) => C.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[k]).toFixed(1)}`).join('');
+  const band = `${path('i')}${C.slice().reverse().map((p, j) => `L${x(C.length - 1 - j).toFixed(1)},${y(p.o).toFixed(1)}`).join('')}Z`;
+  const pj = (k) => proj ? `M${x(lastIdx).toFixed(1)},${y(C[lastIdx][k]).toFixed(1)}L${x(11).toFixed(1)},${y(proj[k]).toFixed(1)}` : '';
+  html += `<section class="card"><div class="card-head"><h2>Acumulado</h2>
+      <div class="key"><span><i style="background:var(--income)"></i>Entrou</span><span><i style="background:var(--expense)"></i>Saiu</span><span><i style="background:var(--accent)"></i>Poupado</span></div></div>
+    <svg class="nw" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Receitas, saídas e poupança acumuladas ao longo de ${Y}" style="width:100%;height:160px">
+      ${[0.25, 0.5, 0.75].map((f) => `<line x1="${pd}" x2="${W - pd}" y1="${y(top * f)}" y2="${y(top * f)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('')}
+      <path d="${band}" fill="var(--income)" opacity=".10" stroke="none"/>
+      <path class="draw" d="${path('i')}" stroke="var(--income)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+      <path class="draw" d="${path('o')}" stroke="var(--expense)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+      <path class="draw" d="${path('s')}" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      ${proj ? `<g stroke-dasharray="3 4" opacity=".6"><path d="${pj('i')}" stroke="var(--income)" stroke-width="2" vector-effect="non-scaling-stroke"/><path d="${pj('o')}" stroke="var(--expense)" stroke-width="2" vector-effect="non-scaling-stroke"/><path d="${pj('s')}" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></g>` : ''}
+    </svg>
+    <div class="bars-x" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:-10px"><span>Jan</span><span>Abr</span><span>Ago</span><span>Dez</span></div>
+    <div class="hero-grid nw-grid">
+      <div><span class="label">Entrou</span><span class="v num pos">${eur(cI, { decimals: false })}</span></div>
+      <div><span class="label">Saiu</span><span class="v num neg">${eur(cO, { decimals: false })}</span></div>
+      <div><span class="label">Sobrou</span><span class="v num">${eur(cI - cO, { decimals: false })}</span></div>
+    </div>
+    ${proj ? `<p class="insight">Ao ritmo dos últimos ${recent.length} meses, chegas a dezembro com cerca de <b>${eur(proj.s, { decimals: false })}</b> poupados e <b>${eur(proj.i - proj.o, { decimals: false })}</b> de saldo (linhas a tracejado).</p>` : ''}
+  </section>`;
+
+  // 4. Destaques automáticos
+  const ins = [];
+  if (rate !== null) ins.push(['cofre', rate >= 20 ? `Poupaste <b>${rate}%</b> do que recebeste. Acima da meta habitual de 20%.` : `Poupaste <b>${rate}%</b> do que recebeste. Para chegar aos 20% faltam cerca de ${eur(inc * 0.2 - sav, { decimals: false })}.`]);
+  ins.push(['tabela', `Em média, por mês: <b>${eur(sum('inc', live) / n, { decimals: false })}</b> de receitas, <b>${eur(avgExp, { decimals: false })}</b> de gastos e <b>${eur(sum('sav', live) / n, { decimals: false })}</b> poupados.`]);
+  const best = live.reduce((a, v) => (v.bal > a.bal ? v : a)), worst = live.reduce((a, v) => (v.exp > a.exp ? v : a));
+  if (live.length > 1) ins.push(['estrela', `Melhor mês: <b>${MONTHS[Number(best.m.slice(5)) - 1]}</b> (sobraram ${eur(best.bal, { decimals: false })}). Mês mais caro: <b>${MONTHS[Number(worst.m.slice(5)) - 1]}</b> (${eur(worst.exp, { decimals: false })} em gastos).`]);
+  const yc = {};
+  for (const t of data.tx) if (t.type === 'expense' && t.date.slice(0, 4) === String(Y)) yc[t.cat] = (yc[t.cat] || 0) + t.amount;
+  const ranked = Object.entries(yc).sort((a, b) => b[1] - a[1]);
+  if (ranked.length) { const [cid, v] = ranked[0]; ins.push(['alvo', `<b>${esc(catById(cid).name)}</b> é onde gastas mais: ${Math.round((v / exp) * 100)}% dos gastos do ano, cerca de ${eur(v / n, { decimals: false })} por mês.`]); }
+  if (live.length >= 6) {
+    const l3 = live.slice(-3), before = live.slice(0, -3);
+    const a3 = l3.reduce((a, v) => a + v.exp, 0) / 3, ab = before.reduce((a, v) => a + v.exp, 0) / before.length;
+    const d = pct(a3, ab);
+    if (d !== null && Math.abs(d) >= 5) ins.push([d > 0 ? 'grafico' : 'setaD', `Nos últimos 3 meses gastaste ${d > 0 ? 'mais' : 'menos'} <b>${Math.abs(d)}%</b> por mês do que no resto do ano.`]);
+  }
+  if (prevInc > 0) { const d = pct(inc, prevInc); ins.push(['balanca', `Receitas ${d >= 0 ? '+' : ''}${d}% face a ${Y - 1}.`]); }
+  html += `<section class="card"><h2>Destaques</h2><div class="ins">${ins.map(([ic, t]) => `<div>${svg(ic)}<p>${t}</p></div>`).join('')}</div></section>`;
+
+  // 5. Categorias do ano, com mini-gráfico por mês
+  if (ranked.length) {
+    const byM = (cid) => months.map((m) => data.tx.filter((t) => t.type === 'expense' && t.cat === cid && ymOf(t.date) === m).reduce((a, t) => a + t.amount, 0));
+    html += `<section class="card"><div class="card-head"><h2>Gastos por categoria</h2><span class="muted" style="font-size:12px">ano · média/mês</span></div>
+      <div class="ycats">${ranked.map(([cid, v]) => {
+        const c = catById(cid), ms = byM(cid), mx = Math.max(1, ...ms);
+        const pts = ms.map((a, i) => `${(i * 60) / 11},${(20 - (a / mx) * 18).toFixed(1)}`).join(' ');
+        return `<div class="ycat">${catIcon(c)}
+          <div class="ycat-main"><div class="row"><b>${esc(c.name)}</b><span class="num">${eur(v, { decimals: false })}</span></div>
+            <div class="track"><div class="fill" style="width:${(v / ranked[0][1]) * 100}%;background:${c.color}"></div></div>
+            <div class="row muted"><span>${Math.round((v / exp) * 100)}% dos gastos</span><span class="num">${eur(v / n, { decimals: false })}/mês</span></div></div>
+          <svg class="spark" viewBox="0 0 60 20" aria-hidden="true"><polyline points="${pts}" stroke="${c.color}" stroke-width="1.6"/></svg></div>`;
+      }).join('')}</div></section>`;
+  }
+
+  // 6. Tabela mensal (como a folha "Dados" do Excel)
+  let acc = 0;
+  html += `<section class="card"><h2>Resumo mensal</h2><div class="ytbl-wrap"><table class="ytbl num">
+    <thead><tr><th>Mês</th><th>Receitas</th><th>Gastos</th><th>Poup.</th><th>Saldo</th><th>Acum.</th></tr></thead><tbody>
+    ${V.map((v, i) => { if (!v.has) return `<tr class="off"><td>${monthShort(v.m)}</td><td colspan="5">—</td></tr>`; acc += v.bal;
+      return `<tr data-act="openMonth" data-m="${v.m}"><td>${monthShort(v.m)}</td><td>${eur(v.inc, { decimals: false }).replace(' €', '')}</td><td>${eur(v.exp, { decimals: false }).replace(' €', '')}</td><td>${eur(v.sav, { decimals: false }).replace(' €', '')}</td><td class="${v.bal < 0 ? 'neg' : ''}">${eur(v.bal, { decimals: false }).replace(' €', '')}</td><td><b>${eur(acc, { decimals: false }).replace(' €', '')}</b></td></tr>`; }).join('')}
+    </tbody><tfoot><tr><td>Total</td><td>${eur(inc, { decimals: false }).replace(' €', '')}</td><td>${eur(exp, { decimals: false }).replace(' €', '')}</td><td>${eur(sav, { decimals: false }).replace(' €', '')}</td><td>${eur(bal, { decimals: false }).replace(' €', '')}</td><td></td></tr></tfoot>
+  </table></div><span class="muted" style="font-size:12px">Valores em euros. Toca num mês para o abrir.</span></section>`;
+
   view.innerHTML = html;
 }
 
@@ -412,7 +561,7 @@ function renderMore() {
       <button data-act="demo">${svg('magia')}Carregar dados de exemplo</button>
       <button class="danger" data-act="wipe">${svg('lixo', 'style="color:var(--expense)"')}Apagar todos os dados</button>
     </div>
-    <p class="note">Finanças · versão 1.3</p>`;
+    <p class="note">Finanças · versão 1.4</p>`;
   document.getElementById('importFile').addEventListener('change', importJSON);
 }
 
@@ -542,6 +691,10 @@ function checkLimitAlert(tx) {
 const actions = {
   tab: (el) => go(el.dataset.tab),
   month: (el) => { ui.month = addMonths(ui.month, Number(el.dataset.d)); ui.sel = null; render(); },
+  view: (el) => { ui.view = el.dataset.v; if (ui.view === 'year') ui.year = Number(ui.month.slice(0, 4)); render(); },
+  year: (el) => { ui.year += Number(el.dataset.d); ui.ySel = null; render(); },
+  ySel: (el) => { ui.ySel = el.dataset.m; render(); },
+  openMonth: (el) => { ui.month = el.dataset.m; ui.view = 'month'; ui.sel = null; render(); window.scrollTo(0, 0); },
   selCat: (el) => { ui.sel = ui.sel === el.dataset.id ? null : el.dataset.id; render(); },
   filter: (el) => { ui.filter = el.dataset.f; render(); },
   close: closeSheet,
