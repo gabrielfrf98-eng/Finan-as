@@ -33,6 +33,10 @@ const ICONS = {
   magia: 'M5 19 15 9M14 4v2M19 9h2M17.5 5.5 19 4M12 7h2',
   cofre: 'M19 10c0-3.3-3.1-6-7-6S5 6.7 5 10c0 1.9 1 3.6 2.6 4.7L7 19h3l.5-2h3l.5 2h3l-.6-4.3c.8-.6 1.5-1.3 2-2.2H21v-3h-2zM9 9h.01',
   grafico: 'M3 20h18M5 16l4-5 4 3 6-8M15 6h4v4',
+  raio: 'M13 2 4 14h7l-1 8 9-12h-7z',
+  camisola: 'M8 3 3 6l2 5 2-1v11h10V10l2 1 2-5-5-3a4 4 0 0 1-8 0z',
+  escudo: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
+  presente: 'M4 10h16v11H4zM2 6h20v4H2zM12 6v15M12 6C10 2 6 3 7 6M12 6c2-4 6-3 5 0',
   balanca: 'M12 3v18M5 21h14M6 7h12M6 7l-3 7a3 3 0 0 0 6 0zM18 7l-3 7a3 3 0 0 0 6 0z'
 };
 const svg = (name, extra = '') => `<svg viewBox="0 0 24 24" aria-hidden="true" ${extra}><path d="${ICONS[name] || ICONS.pontos}"/></svg>`;
@@ -49,13 +53,18 @@ const CATS = {
     { id: 'subscricoes', name: 'Subscrições', icon: 'repetir', color: '#14B8A6' },
     { id: 'compras', name: 'Compras', icon: 'saco', color: '#F97316' },
     { id: 'educacao', name: 'Educação', icon: 'livro', color: '#6366F1' },
+    { id: 'servicos', name: 'Serviços', icon: 'raio', color: '#0EA5E9' },
+    { id: 'vestuario', name: 'Vestuário', icon: 'camisola', color: '#D946EF' },
+    { id: 'seguros', name: 'Seguros', icon: 'escudo', color: '#64748B' },
     { id: 'outros', name: 'Outros', icon: 'pontos', color: '#8E8E99' }
   ],
   income: [
     { id: 'salario', name: 'Salário', icon: 'mala', color: '#1E9E5A' },
     { id: 'bolsas', name: 'Bolsas', icon: 'chapeu', color: '#2F6FEB' },
     { id: 'extra', name: 'Extra', icon: 'mais', color: '#F59E0B' },
-    { id: 'juros', name: 'Juros', icon: 'percent', color: '#14B8A6' }
+    { id: 'juros', name: 'Juros', icon: 'percent', color: '#14B8A6' },
+    { id: 'rendinvest', name: 'Investimentos', icon: 'grafico', color: '#8B5CF6' },
+    { id: 'outras', name: 'Outras', icon: 'presente', color: '#8E8E99' }
   ],
   // Poupança: dinheiro que sai do disponível mas continua a ser teu (conta para o património)
   saving: [
@@ -398,7 +407,7 @@ function renderMore() {
       <button data-act="demo">${svg('magia')}Carregar dados de exemplo</button>
       <button class="danger" data-act="wipe">${svg('lixo', 'style="color:var(--expense)"')}Apagar todos os dados</button>
     </div>
-    <p class="note">Finanças · versão 1.1</p>`;
+    <p class="note">Finanças · versão 1.2</p>`;
   document.getElementById('importFile').addEventListener('change', importJSON);
 }
 
@@ -718,7 +727,7 @@ function loadDemo() {
 /* ---------- Arranque ---------- */
 render();
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()));
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r && r.update()).catch(() => {}));
   // quando uma versão nova da app fica ativa, recarrega uma vez para a mostrar
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded && sheetEl.hidden) { reloaded = true; location.reload(); } });
