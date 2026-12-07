@@ -211,3 +211,13 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
 .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 90px); transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 14px; font-size: 14px; font-weight: 600; z-index: 30; max-width: 90vw; text-align: center; animation: fade .2s ease; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ----- Poupança e património (v1.1) ----- */
+.seg.seg3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.seg button.on.sav { color: var(--accent); }
+.hero .sav { color: #8FB4FF; }
+.nw-grid > div { background: var(--card-2); }
+.nw-grid .label { font-size: 12px; color: var(--text-2); }
+.nw .draw { stroke-dasharray: 1000; animation: draw 1.2s ease both; }
+.nw .draw[stroke-dasharray="4 4"] { animation: none; stroke-dasharray: 4 4; }
+@keyframes draw { from { stroke-dashoffset: 1000; } to { stroke-dashoffset: 0; } }

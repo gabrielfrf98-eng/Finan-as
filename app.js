@@ -30,7 +30,10 @@ const ICONS = {
   download: 'M12 4v12M7 11l5 5 5-5M4 20h16',
   tabela: 'M3 5h18v14H3zM3 10h18M9 10v9',
   lixo: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
-  magia: 'M5 19 15 9M14 4v2M19 9h2M17.5 5.5 19 4M12 7h2'
+  magia: 'M5 19 15 9M14 4v2M19 9h2M17.5 5.5 19 4M12 7h2',
+  cofre: 'M19 10c0-3.3-3.1-6-7-6S5 6.7 5 10c0 1.9 1 3.6 2.6 4.7L7 19h3l.5-2h3l.5 2h3l-.6-4.3c.8-.6 1.5-1.3 2-2.2H21v-3h-2zM9 9h.01',
+  grafico: 'M3 20h18M5 16l4-5 4 3 6-8M15 6h4v4',
+  balanca: 'M12 3v18M5 21h14M6 7h12M6 7l-3 7a3 3 0 0 0 6 0zM18 7l-3 7a3 3 0 0 0 6 0z'
 };
 const svg = (name, extra = '') => `<svg viewBox="0 0 24 24" aria-hidden="true" ${extra}><path d="${ICONS[name] || ICONS.pontos}"/></svg>`;
 
@@ -53,14 +56,21 @@ const CATS = {
     { id: 'bolsas', name: 'Bolsas', icon: 'chapeu', color: '#2F6FEB' },
     { id: 'extra', name: 'Extra', icon: 'mais', color: '#F59E0B' },
     { id: 'juros', name: 'Juros', icon: 'percent', color: '#14B8A6' }
+  ],
+  // Poupança: dinheiro que sai do disponível mas continua a ser teu (conta para o património)
+  saving: [
+    { id: 'poupanca', name: 'Poupança', icon: 'cofre', color: '#2F6FEB' },
+    { id: 'investimentos', name: 'Investimentos', icon: 'grafico', color: '#8B5CF6' }
   ]
 };
-const catById = (id) => [...CATS.expense, ...CATS.income].find((c) => c.id === id) || CATS.expense[CATS.expense.length - 1];
+const SAVE_COLOR = '#2F6FEB';
+const TYPE_LABEL = { expense: 'Despesa', income: 'Receita', saving: 'Poupança' };
+const catById = (id) => [...CATS.expense, ...CATS.income, ...CATS.saving].find((c) => c.id === id) || CATS.expense[CATS.expense.length - 1];
 const GOAL_COLORS = ['#2F6FEB', '#1E9E5A', '#F59E0B', '#E5484D', '#8B5CF6', '#14B8A6', '#EC4899'];
 
 /* ---------- Dados ---------- */
 const KEY = 'financas-v1';
-const emptyData = () => ({ tx: [], goals: [], limits: { total: 0, cats: {} } });
+const emptyData = () => ({ tx: [], goals: [], limits: { total: 0, cats: {} }, netStart: 0 });
 let data = load();
 
 function load() {
@@ -107,16 +117,37 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 /* ---------- Cálculos ---------- */
 const txOfMonth = (ym) => data.tx.filter((t) => ymOf(t.date) === ym);
 function totals(ym) {
-  let inc = 0, exp = 0;
-  for (const t of txOfMonth(ym)) t.type === 'income' ? (inc += t.amount) : (exp += t.amount);
-  return { inc, exp, bal: inc - exp, rate: inc > 0 ? Math.round(((inc - exp) / inc) * 100) : null };
+  let inc = 0, exp = 0, sav = 0;
+  for (const t of txOfMonth(ym)) {
+    if (t.type === 'income') inc += t.amount;
+    else if (t.type === 'saving') sav += t.amount;
+    else exp += t.amount;
+  }
+  // bal = o que sobra disponível depois de despesas e poupança
+  return { inc, exp, sav, bal: inc - exp - sav, rate: inc > 0 ? Math.round((sav / inc) * 100) : null };
+}
+// Efeito de um movimento no dinheiro disponível
+const flow = (t) => (t.type === 'income' ? t.amount : -t.amount);
+// Património no fim de um dia (inclusive): valor inicial + receitas − despesas (a poupança continua a ser tua)
+function netWorthAt(iso) {
+  let v = data.netStart || 0;
+  for (const t of data.tx) if (t.date <= iso) v += t.type === 'income' ? t.amount : t.type === 'expense' ? -t.amount : 0;
+  return v;
+}
+// Total posto de parte (poupança + investimentos + contribuições diretas nos objetivos) até um dia
+function savedAt(iso) {
+  let v = 0;
+  for (const t of data.tx) if (t.type === 'saving' && t.date <= iso) v += t.amount;
+  for (const g of data.goals) for (const c of g.contribs) if (c.date <= iso) v += c.amount;
+  return v;
 }
 function byCategory(ym) {
   const m = {};
   for (const t of txOfMonth(ym)) if (t.type === 'expense') m[t.cat] = (m[t.cat] || 0) + t.amount;
   return Object.entries(m).map(([id, v]) => ({ cat: catById(id), v })).sort((a, b) => b.v - a.v);
 }
-const goalCurrent = (g) => g.contribs.reduce((a, c) => a + c.amount, 0);
+const goalCurrent = (g) => g.contribs.reduce((a, c) => a + c.amount, 0)
+  + data.tx.filter((t) => t.type === 'saving' && t.goal === g.id).reduce((a, t) => a + t.amount, 0);
 function monthsUntil(iso) {
   if (!iso) return null;
   const now = new Date(), d = parseISO(iso);
@@ -167,6 +198,15 @@ function progress(label, used, limit) {
 }
 function txItem(t) {
   const c = catById(t.cat);
+  if (t.type === 'saving') {
+    const g = data.goals.find((x) => x.id === t.goal);
+    const ic = g ? { icon: 'alvo', color: g.color } : c;
+    return `<button class="item" data-act="editTx" data-id="${t.id}">
+      ${catIcon(ic)}
+      <span class="t"><b>${esc(t.desc || (g ? g.name : c.name))}</b><span>${g ? 'Poupança · objetivo' : esc(c.name)}</span></span>
+      <span class="amt num" style="color:var(--accent)">${eur(t.amount)}</span>
+    </button>`;
+  }
   const isInc = t.type === 'income';
   return `<button class="item" data-act="editTx" data-id="${t.id}">
     ${catIcon(c)}
@@ -181,11 +221,11 @@ function renderHome() {
   let html = header('Início', monthLabel(ym), monthNav());
 
   html += `<section class="card hero" aria-label="Resumo do mês">
-    <div><div class="label">Saldo do mês</div><div class="big num">${eur(T.bal)}</div></div>
+    <div><div class="label">Disponível este mês</div><div class="big num">${eur(T.bal)}</div></div>
     <div class="hero-grid">
       <div><span class="label">Receitas</span><span class="v num inc">${eur(T.inc, { decimals: false })}</span></div>
       <div><span class="label">Despesas</span><span class="v num exp">${eur(T.exp, { decimals: false })}</span></div>
-      <div><span class="label">Poupança</span><span class="v num">${T.rate === null ? '—' : T.rate + '%'}</span></div>
+      <div><span class="label">Poupado${T.rate === null ? '' : ' · ' + T.rate + '%'}</span><span class="v num sav">${eur(T.sav, { decimals: false })}</span></div>
     </div></section>`;
 
   if (!data.tx.length) {
@@ -222,15 +262,18 @@ function renderHome() {
   // Barras: receitas vs despesas nos últimos 6 meses
   const months = Array.from({ length: 6 }, (_, i) => addMonths(ym, i - 5));
   const vals = months.map((m) => totals(m));
-  const max = Math.max(1, ...vals.flatMap((v) => [v.inc, v.exp]));
+  const max = Math.max(1, ...vals.flatMap((v) => [v.inc, v.exp, v.sav]));
   const ins = insight(ym);
-  html += `<section class="card"><div class="card-head"><h2>Receitas vs. despesas</h2>
-      <div class="key"><span><i style="background:var(--income)"></i>Receitas</span><span><i style="background:var(--expense)"></i>Despesas</span></div></div>
-    <div class="bars" role="img" aria-label="Receitas e despesas dos últimos 6 meses">${vals.map((v, i) => `<div class="col">
+  html += `<section class="card"><div class="card-head"><h2>Últimos 6 meses</h2>
+      <div class="key"><span><i style="background:var(--income)"></i>Receitas</span><span><i style="background:var(--expense)"></i>Despesas</span><span><i style="background:var(--accent)"></i>Poupança</span></div></div>
+    <div class="bars" role="img" aria-label="Receitas, despesas e poupança dos últimos 6 meses">${vals.map((v, i) => `<div class="col">
       <div class="b" style="height:${(v.inc / max) * 100}%;background:var(--income);animation-delay:${i * 40}ms"></div>
-      <div class="b" style="height:${(v.exp / max) * 100}%;background:var(--expense);animation-delay:${i * 40 + 20}ms"></div></div>`).join('')}</div>
+      <div class="b" style="height:${(v.exp / max) * 100}%;background:var(--expense);animation-delay:${i * 40 + 20}ms"></div>
+      <div class="b" style="height:${(v.sav / max) * 100}%;background:var(--accent);animation-delay:${i * 40 + 40}ms"></div></div>`).join('')}</div>
     <div class="bars-x">${months.map((m) => `<span class="${m === ym ? 'cur' : ''}">${monthShort(m)}</span>`).join('')}</div>
     ${ins ? `<p class="insight">${esc(ins)}</p>` : ''}</section>`;
+
+  html += netWorthCard(ym);
 
   // Metas mensais
   const L = data.limits, catLimits = Object.entries(L.cats).filter(([, v]) => v > 0);
@@ -248,6 +291,39 @@ function renderHome() {
   view.innerHTML = html;
 }
 
+/* ---------- Cartão: Património ---------- */
+function netWorthCard(ym) {
+  // 12 pontos: fim de cada mês (o mês atual conta até hoje)
+  const months = Array.from({ length: 12 }, (_, i) => addMonths(ym, i - 11));
+  const endOf = (m) => { const [y, mo] = m.split('-').map(Number); const e = isoDate(new Date(y, mo, 0)); return e > today() ? today() : e; };
+  const pts = months.map((m) => ({ m, nw: netWorthAt(endOf(m)), sv: savedAt(endOf(m)) }));
+  const last = pts[pts.length - 1], prev = pts[pts.length - 2];
+  const diff = last.nw - prev.nw;
+  const W = 320, H = 120, P = 6;
+  const lo = Math.min(0, ...pts.map((p) => Math.min(p.nw, p.sv))), hi = Math.max(1, ...pts.map((p) => Math.max(p.nw, p.sv)));
+  const x = (i) => P + (i * (W - 2 * P)) / (pts.length - 1);
+  const y = (v) => H - P - ((v - lo) / (hi - lo || 1)) * (H - 2 * P);
+  const line = (k) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[k]).toFixed(1)}`).join('');
+  const area = `${line('nw')}L${x(pts.length - 1)},${H - P}L${x(0)},${H - P}Z`;
+  return `<section class="card"><div class="card-head"><h2>Património</h2><button class="link" data-act="netStart">Valor inicial</button></div>
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:8px">
+      <span class="num" style="font-size:30px;font-weight:700;letter-spacing:-.02em">${eur(last.nw)}</span>
+      <span class="num ${diff >= 0 ? 'pos' : 'neg'}" style="font-size:14px;font-weight:600">${eur(diff, { sign: true, decimals: false })} este mês</span>
+    </div>
+    <svg class="nw" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Evolução do património nos últimos 12 meses" style="width:100%;height:120px">
+      <path d="${area}" fill="var(--income)" opacity=".12" stroke="none"/>
+      <path class="draw" d="${line('nw')}" stroke="var(--income)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+      <path class="draw" d="${line('sv')}" stroke="var(--accent)" stroke-width="2" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <div class="bars-x" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:-10px">${[0, 4, 8, 11].map((i) => `<span>${monthShort(months[i])}</span>`).join('')}</div>
+    <div class="hero-grid nw-grid">
+      <div><span class="label">Poupado e investido</span><span class="v num" style="color:var(--accent)">${eur(last.sv, { decimals: false })}</span></div>
+      <div><span class="label">Disponível</span><span class="v num">${eur(last.nw - last.sv, { decimals: false })}</span></div>
+      <div><span class="label">Poupado este mês</span><span class="v num">${eur(totals(ym).sav, { decimals: false })}</span></div>
+    </div>
+  </section>`;
+}
+
 /* ---------- Ecrã: Movimentos ---------- */
 function movListHTML() {
   const q = ui.q.trim().toLowerCase();
@@ -259,7 +335,7 @@ function movListHTML() {
   for (const t of rows) {
     let d = days.find((x) => x.date === t.date);
     if (!d) days.push((d = { date: t.date, sum: 0, items: [] }));
-    d.sum += t.type === 'income' ? t.amount : -t.amount; d.items.push(t);
+    d.sum += flow(t); d.items.push(t);
   }
   if (!days.length) return `<div class="empty">${data.tx.length ? 'Nenhum movimento encontrado neste mês.' : 'Ainda não tens movimentos. Toca no + para começar.'}</div>`;
   return days.map((d) => `<div class="day-head"><span>${dayLabel(d.date)}</span><span class="num">${eur(d.sum, { sign: true })}</span></div>
@@ -269,7 +345,7 @@ function renderMovs() {
   view.innerHTML = header('Movimentos', monthLabel(ui.month), monthNav()) + `
     <label class="search">${svg('lupa')}<input id="q" type="search" placeholder="Pesquisar" value="${esc(ui.q)}" aria-label="Pesquisar movimentos" autocomplete="off"></label>
     <div class="chips" role="group" aria-label="Filtrar por tipo">
-      ${[['all', 'Todos'], ['expense', 'Despesas'], ['income', 'Receitas']].map(([k, l]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}</button>`).join('')}
+      ${[['all', 'Todos'], ['expense', 'Despesas'], ['income', 'Receitas'], ['saving', 'Poupança']].map(([k, l]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}</button>`).join('')}
     </div>
     <div id="movList" style="display:flex;flex-direction:column;gap:16px">${movListHTML()}</div>`;
   document.getElementById('q').addEventListener('input', (e) => { ui.q = e.target.value; document.getElementById('movList').innerHTML = movListHTML(); });
@@ -310,6 +386,7 @@ function renderMore() {
   view.innerHTML = header('Mais', 'Definições e dados') + `
     <div class="menu">
       <button data-act="limits">${svg('alvo')}Metas mensais</button>
+      <button data-act="netStart">${svg('balanca')}Património inicial</button>
     </div>
     <div class="menu">
       <button data-act="exportJSON">${svg('download')}Guardar cópia de segurança</button>
@@ -321,7 +398,7 @@ function renderMore() {
       <button data-act="demo">${svg('magia')}Carregar dados de exemplo</button>
       <button class="danger" data-act="wipe">${svg('lixo', 'style="color:var(--expense)"')}Apagar todos os dados</button>
     </div>
-    <p class="note">Finanças · versão 1.0</p>`;
+    <p class="note">Finanças · versão 1.1</p>`;
   document.getElementById('importFile').addEventListener('change', importJSON);
 }
 
@@ -353,17 +430,23 @@ function openTxSheet(tx) {
 function drawTxSheet() {
   const d = draft, list = CATS[d.type];
   if (!list.some((c) => c.id === d.cat)) d.cat = list[0].id;
+  if (d.type !== 'saving') d.goal = '';
+  const goalBtns = d.type === 'saving' ? data.goals.map((g) => `
+      <button class="cat" data-act="txGoal" data-id="${g.id}" aria-pressed="${d.goal === g.id}" style="${d.goal === g.id ? `border-color:${g.color}` : ''}">
+        ${catIcon({ icon: 'alvo', color: g.color })}<span>${esc(g.name)}</span></button>`).join('') : '';
   const cents = parseInt(d.digits || '0', 10);
   openSheet(`
     <div class="sheet-top"><button class="link" data-act="close">Cancelar</button><h2>${d.id ? 'Editar movimento' : 'Novo movimento'}</h2><button class="link" data-act="saveTx">Guardar</button></div>
-    <div class="seg" role="group" aria-label="Tipo">
+    <div class="seg seg3" role="group" aria-label="Tipo">
       <button class="exp ${d.type === 'expense' ? 'on' : ''}" data-act="txType" data-t="expense">Despesa</button>
       <button class="inc ${d.type === 'income' ? 'on' : ''}" data-act="txType" data-t="income">Receita</button>
+      <button class="sav ${d.type === 'saving' ? 'on' : ''}" data-act="txType" data-t="saving">Poupança</button>
     </div>
-    <div class="amount num ${d.type === 'income' ? 'pos' : ''}" aria-live="polite">${eur(cents)}</div>
+    <div class="amount num ${d.type === 'income' ? 'pos' : ''}" style="${d.type === 'saving' ? 'color:var(--accent)' : ''}" aria-live="polite">${eur(cents)}</div>
+    ${d.type === 'saving' ? `<span class="muted" style="font-size:13px;text-align:center;margin-top:-10px">Não conta como despesa: continua a fazer parte do teu património.${data.goals.length ? ' Podes ligá-la a um objetivo.' : ''}</span>` : ''}
     <div class="cats" role="group" aria-label="Categoria">${list.map((c) => `
-      <button class="cat" data-act="txCat" data-id="${c.id}" aria-pressed="${d.cat === c.id}" style="${d.cat === c.id ? `border-color:${c.color}` : ''}">
-        ${catIcon(c)}<span>${esc(c.name)}</span></button>`).join('')}</div>
+      <button class="cat" data-act="txCat" data-id="${c.id}" aria-pressed="${d.cat === c.id && !d.goal}" style="${d.cat === c.id && !d.goal ? `border-color:${c.color}` : ''}">
+        ${catIcon(c)}<span>${esc(c.name)}</span></button>`).join('')}${goalBtns}</div>
     <div class="row2">
       <label class="field">Descrição<input id="fDesc" value="${esc(d.desc)}" placeholder="Opcional" maxlength="60"></label>
       <label class="field">Data<input id="fDate" type="date" value="${d.date}"></label>
@@ -452,7 +535,8 @@ const actions = {
   // Movimentos
   editTx: (el) => openTxSheet(data.tx.find((t) => t.id === el.dataset.id)),
   txType: (el) => { syncDraftFields(); draft.type = el.dataset.t; drawTxSheet(); },
-  txCat: (el) => { syncDraftFields(); draft.cat = el.dataset.id; drawTxSheet(); },
+  txCat: (el) => { syncDraftFields(); draft.cat = el.dataset.id; draft.goal = ''; drawTxSheet(); },
+  txGoal: (el) => { syncDraftFields(); draft.cat = 'poupanca'; draft.goal = el.dataset.id; drawTxSheet(); },
   key: (el) => {
     syncDraftFields();
     const k = el.dataset.k;
@@ -465,11 +549,15 @@ const actions = {
     const amount = parseInt(draft.digits || '0', 10);
     if (!amount) return toast('Escreve um valor primeiro.');
     const tx = { id: draft.id || uid(), type: draft.type, amount, cat: draft.cat, desc: draft.desc.trim(), date: draft.date, created: draft.created || new Date().toISOString() };
+    if (tx.type === 'saving' && draft.goal) tx.goal = draft.goal;
+    const g = tx.goal && data.goals.find((x) => x.id === tx.goal);
+    const before = g ? goalCurrent(g) : 0;
     const i = data.tx.findIndex((t) => t.id === tx.id);
     i >= 0 ? (data.tx[i] = tx) : data.tx.push(tx);
     save(); closeSheet();
     ui.month = ymOf(tx.date); render();
-    toast(`${tx.type === 'expense' ? 'Despesa' : 'Receita'} de ${eur(amount)} guardada`);
+    if (g && before < g.target && goalCurrent(g) >= g.target) { celebrate(); toast(`Concluíste "${g.name}"! Parabéns!`); return; }
+    toast(`${TYPE_LABEL[tx.type]} de ${eur(amount)} guardada`);
     setTimeout(() => checkLimitAlert(tx), 2300);
   },
   dupTx: () => { syncDraftFields(); draft = { ...draft, id: undefined, created: undefined, date: today() }; drawTxSheet(); toast('Cópia criada. Ajusta e guarda.'); },
@@ -504,7 +592,8 @@ const actions = {
     if (!amount) return toast('Escreve um valor.');
     if (s.dataset.kind === 'take') amount = -Math.min(amount, goalCurrent(g));
     const before = goalCurrent(g);
-    g.contribs.push({ amount, date: today() });
+    if (amount > 0) data.tx.push({ id: uid(), type: 'saving', amount, cat: 'poupanca', goal: g.id, desc: '', date: today(), created: new Date().toISOString() });
+    else g.contribs.push({ amount, date: today() });
     save(); closeSheet(); render();
     if (before < g.target && goalCurrent(g) >= g.target) { celebrate(); toast(`Concluíste "${g.name}"! Parabéns!`); }
     else toast(amount > 0 ? `${eur(amount)} adicionados` : `${eur(-amount)} retirados`);
@@ -512,6 +601,12 @@ const actions = {
 
   // Metas e dados
   limits: openLimitsSheet,
+  netStart: () => openSheet(`
+    <div class="sheet-top"><button class="link" data-act="close">Cancelar</button><h2>Património inicial</h2><button class="link" data-act="saveNetStart">Guardar</button></div>
+    <span class="muted" style="font-size:14px">Quanto tinhas antes de começares a usar a app: contas, poupanças e investimentos, menos dívidas. A partir daí, a app soma as receitas e tira as despesas.</span>
+    <label class="field">Valor (€)<input id="nStart" inputmode="decimal" value="${data.netStart ? (data.netStart / 100).toString().replace('.', ',') : ''}" placeholder="0"></label>
+    <button class="btn" data-act="saveNetStart">Guardar</button>`),
+  saveNetStart: () => { data.netStart = parseEuro(document.getElementById('nStart').value); save(); closeSheet(); render(); toast('Património inicial guardado'); },
   saveLimits: () => {
     data.limits.total = parseEuro(document.getElementById('lTotal').value);
     data.limits.cats = {};
@@ -522,7 +617,7 @@ const actions = {
   exportCSV: () => {
     const rows = [['Data', 'Tipo', 'Categoria', 'Descrição', 'Valor']];
     [...data.tx].sort((a, b) => a.date.localeCompare(b.date)).forEach((t) =>
-      rows.push([t.date, t.type === 'income' ? 'Receita' : 'Despesa', catById(t.cat).name, t.desc, ((t.type === 'income' ? 1 : -1) * t.amount / 100).toFixed(2).replace('.', ',')]));
+      rows.push([t.date, TYPE_LABEL[t.type], (data.goals.find((g) => g.id === t.goal) || catById(t.cat)).name, t.desc, (flow(t) / 100).toFixed(2).replace('.', ',')]));
     // ";" como separador e BOM para o Excel em português abrir bem os acentos
     download(`financas-movimentos-${today()}.csv`, '﻿' + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n'), 'text/csv');
   },
@@ -578,13 +673,22 @@ function celebrate() {
 /* ---------- Dados de exemplo (últimos 6 meses) ---------- */
 function loadDemo() {
   let seed = 7; const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
-  const now = new Date(), cur = ymOf(today());
-  const add = (ym, day, type, cat, desc, cents) => {
-    const [y, m] = ym.split('-').map(Number);
-    const last = new Date(y, m, 0).getDate(), d = Math.min(day, last);
+  const now = new Date(), cur = ymOf(today()), y = now.getFullYear();
+  const start = `${addMonths(cur, -6)}-28`;
+  if (!data.goals.length) data.goals.push(
+    { id: uid(), name: 'Fundo de emergência', target: 300000, deadline: `${y + 1}-12-31`, color: '#2F6FEB', contribs: [{ amount: 100000, date: start }] },
+    { id: uid(), name: 'Viagem a Itália', target: 120000, deadline: `${y + 1}-07-01`, color: '#F59E0B', contribs: [{ amount: 30000, date: start }] },
+    { id: uid(), name: 'Portátil novo', target: 90000, deadline: `${y + 1}-03-31`, color: '#1E9E5A', contribs: [{ amount: 55000, date: start }] }
+  );
+  const [g1, g2, g3] = data.goals;
+  const add = (ym, day, type, cat, desc, cents, goal) => {
+    const [yy, m] = ym.split('-').map(Number);
+    const last = new Date(yy, m, 0).getDate(), d = Math.min(day, last);
     const iso = `${ym}-${pad(d)}`;
     if (iso > today()) return;
-    data.tx.push({ id: uid() + Math.floor(rnd() * 1e6), type, amount: Math.round(cents), cat, desc, date: iso, created: new Date(y, m - 1, d, 12).toISOString() });
+    const t = { id: uid() + Math.floor(rnd() * 1e6), type, amount: Math.round(cents), cat, desc, date: iso, created: new Date(yy, m - 1, d, 12).toISOString() };
+    if (goal) t.goal = goal.id;
+    data.tx.push(t);
   };
   for (let i = -5; i <= 0; i++) {
     const ym = addMonths(cur, i);
@@ -601,14 +705,14 @@ function loadDemo() {
     add(ym, 15 + Math.floor(rnd() * 10), 'expense', 'lazer', ['Cinema', 'Concerto', 'Padel', 'Livro'][Math.floor(rnd() * 4)], 800 + rnd() * 3000);
     if (rnd() > 0.5) add(ym, 20, 'expense', 'compras', 'Roupa', 2500 + rnd() * 5000);
     if (rnd() > 0.6) add(ym, 17, 'expense', 'saude', 'Farmácia', 800 + rnd() * 2000);
+    // poupança: no início do mês, logo a seguir ao salário
+    add(ym, 2, 'saving', 'poupanca', '', 15000, g1);
+    add(ym, 2, 'saving', 'poupanca', '', 7000, g2);
+    add(ym, 2, 'saving', 'poupanca', '', 5000, g3);
+    add(ym, 3, 'saving', 'investimentos', 'ETF mundial', 10000);
   }
-  const y = now.getFullYear();
-  if (!data.goals.length) data.goals.push(
-    { id: uid(), name: 'Fundo de emergência', target: 300000, deadline: `${y + 1}-12-31`, color: '#2F6FEB', contribs: [{ amount: 185000, date: today() }] },
-    { id: uid(), name: 'Viagem a Itália', target: 120000, deadline: `${y + 1}-07-01`, color: '#F59E0B', contribs: [{ amount: 72000, date: today() }] },
-    { id: uid(), name: 'Portátil novo', target: 90000, deadline: `${y + 1}-03-31`, color: '#1E9E5A', contribs: [{ amount: 85000, date: today() }] }
-  );
   if (!data.limits.total) data.limits = { total: 100000, cats: { restaurantes: 12000, lazer: 6000 } };
+  if (!data.netStart) data.netStart = 500000;
 }
 
 /* ---------- Arranque ---------- */
