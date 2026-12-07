@@ -1,6 +1,6 @@
 // Service worker: guarda a app em cache para funcionar sem internet.
 // Sempre que mudares algum ficheiro, aumenta o número da versão.
-const CACHE = 'financas-v2';
+const CACHE = 'financas-v3';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
@@ -17,8 +17,10 @@ self.addEventListener('activate', (e) => {
 // Rede primeiro (para receber atualizações), cache se não houver internet.
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  // cache: 'no-cache' obriga a confirmar com o GitHub se há versão nova
+  // (sem isto, o browser pode usar uma cópia antiga durante até 10 minutos)
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));

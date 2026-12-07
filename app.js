@@ -717,4 +717,9 @@ function loadDemo() {
 
 /* ---------- Arranque ---------- */
 render();
-if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()));
+  // quando uma versão nova da app fica ativa, recarrega uma vez para a mostrar
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded && sheetEl.hidden) { reloaded = true; location.reload(); } });
+}
