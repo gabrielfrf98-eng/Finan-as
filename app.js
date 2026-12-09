@@ -682,7 +682,7 @@ function renderMore() {
       <button data-act="demo">${svg('magia')}Carregar dados de exemplo</button>
       <button class="danger" data-act="wipe">${svg('lixo', 'style="color:var(--expense)"')}Apagar todos os dados</button>
     </div>
-    <p class="note">Finanças · versão 1.9</p>`;
+    <p class="note">Finanças · versão 1.10</p>`;
   document.getElementById('importFile').addEventListener('change', importJSON);
 }
 
@@ -1128,7 +1128,7 @@ const actions = {
       const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(f.salt), iterations: f.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(f.iv) }, key, b64(f.data));
       const d = JSON.parse(new TextDecoder().decode(plain));
-      data = Object.assign(emptyData(), d); migrate(); migrate16(); migrate17(); migrate18(); save(); closeSheet(); ui.month = ymOf(today()); go('home');
+      data = Object.assign(emptyData(), d); migrate(); migrate16(); migrate17(); migrate18(); migrate19(); save(); closeSheet(); ui.month = ymOf(today()); go('home');
       toast(`${d.tx.length} movimentos importados`);
     } catch (err) {
       el.disabled = false; el.textContent = 'Importar';
@@ -1186,7 +1186,7 @@ function importJSON(e) {
     const d = JSON.parse(txt);
     if (!Array.isArray(d.tx) || !Array.isArray(d.goals)) throw new Error();
     if (!confirm(`Restaurar ${d.tx.length} movimentos e ${d.goals.length} objetivos? Os dados atuais serão substituídos.`)) return;
-    data = Object.assign(emptyData(), d); migrate(); migrate16(); migrate17(); migrate18(); save(); go('home'); toast('Cópia restaurada');
+    data = Object.assign(emptyData(), d); migrate(); migrate16(); migrate17(); migrate18(); migrate19(); save(); go('home'); toast('Cópia restaurada');
   }).catch(() => toast('Este ficheiro não é uma cópia válida.'));
 }
 
@@ -1332,11 +1332,27 @@ function migrate18() {
   data.migr18 = true; save();
 }
 
+// v1.10: gastos mensais que se repetem passam a fixos a partir de janeiro de 2027
+function migrate19() {
+  if (data.migr19 || !(data.fixed || []).some((f) => f.id === 'fxSal')) return;
+  const fx = [
+    { id: 'fxGin', type: 'expense', cat: 'servicos', amount: 3120, desc: 'Ginásio + Padel', day: 1 },
+    { id: 'fxRosa', type: 'expense', cat: 'saude', amount: 3000, desc: 'Rosa Maria', day: 1 },
+    { id: 'fxSpot', type: 'expense', cat: 'lazer', amount: 798, desc: 'Spotify + Armazenamento Apple', day: 1 },
+    { id: 'fxOut', type: 'expense', cat: 'outros', amount: 337, desc: 'Imposto Selo + Solução Contigo Jovem + Quotas', day: 1 },
+    { id: 'fxPoup', type: 'saving', cat: 'poupanca', amount: 82000, desc: 'XTB + Associação Mutualista + Trade Republic', day: 23 }
+  ];
+  const log = (data.fixedLog['2026-12'] = data.fixedLog['2026-12'] || []);
+  for (const f of fx) if (!data.fixed.some((x) => x.id === f.id)) { data.fixed.push({ ...f, from: '2027-01' }); log.includes(f.id) || log.push(f.id); }
+  data.migr19 = true; save();
+}
+
 /* ---------- Arranque ---------- */
 migrate();
 migrate16();
 migrate17();
 migrate18();
+migrate19();
 const launched = launchFixed();
 render();
 if (launched) setTimeout(() => toast(`${launched} ${launched === 1 ? 'fixo lançado' : 'fixos lançados'} para ${MONTHS[new Date().getMonth()]}`), 600);
