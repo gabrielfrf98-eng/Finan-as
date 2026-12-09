@@ -682,7 +682,7 @@ function renderMore() {
       <button data-act="demo">${svg('magia')}Carregar dados de exemplo</button>
       <button class="danger" data-act="wipe">${svg('lixo', 'style="color:var(--expense)"')}Apagar todos os dados</button>
     </div>
-    <p class="note">Finanças · versão 1.8</p>`;
+    <p class="note">Finanças · versão 1.9</p>`;
   document.getElementById('importFile').addEventListener('change', importJSON);
 }
 
@@ -1128,7 +1128,7 @@ const actions = {
       const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(f.salt), iterations: f.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(f.iv) }, key, b64(f.data));
       const d = JSON.parse(new TextDecoder().decode(plain));
-      data = Object.assign(emptyData(), d); migrate(); migrate16(); migrate17(); save(); closeSheet(); ui.month = ymOf(today()); go('home');
+      data = Object.assign(emptyData(), d); migrate(); migrate16(); migrate17(); migrate18(); save(); closeSheet(); ui.month = ymOf(today()); go('home');
       toast(`${d.tx.length} movimentos importados`);
     } catch (err) {
       el.disabled = false; el.textContent = 'Importar';
@@ -1186,7 +1186,7 @@ function importJSON(e) {
     const d = JSON.parse(txt);
     if (!Array.isArray(d.tx) || !Array.isArray(d.goals)) throw new Error();
     if (!confirm(`Restaurar ${d.tx.length} movimentos e ${d.goals.length} objetivos? Os dados atuais serão substituídos.`)) return;
-    data = Object.assign(emptyData(), d); migrate(); migrate16(); migrate17(); save(); go('home'); toast('Cópia restaurada');
+    data = Object.assign(emptyData(), d); migrate(); migrate16(); migrate17(); migrate18(); save(); go('home'); toast('Cópia restaurada');
   }).catch(() => toast('Este ficheiro não é uma cópia válida.'));
 }
 
@@ -1319,10 +1319,24 @@ function migrate17() {
   data.migr17 = true; save();
 }
 
+// v1.9: descrições dos gastos de dezembro de 2026 (e o barbeiro passa a 16 €)
+function migrate18() {
+  if (data.migr18 || !data.tx.some((t) => /^xl2026/.test(t.id))) return;
+  const upd = {
+    xl202612123: { desc: 'Ginásio + Padel' }, xl202612124: { desc: 'Rosa Maria' },
+    xl202612125: { desc: 'Spotify + Armazenamento Apple' }, xl202612126: { desc: 'Barbeiro', amount: 1600 },
+    xl202612127: { desc: 'XTB + Associação Mutualista + Trade Republic' },
+    xl202612128: { desc: 'Imposto Selo + Solução Contigo Jovem + Quotas' }
+  };
+  for (const t of data.tx) if (upd[t.id]) Object.assign(t, upd[t.id]);
+  data.migr18 = true; save();
+}
+
 /* ---------- Arranque ---------- */
 migrate();
 migrate16();
 migrate17();
+migrate18();
 const launched = launchFixed();
 render();
 if (launched) setTimeout(() => toast(`${launched} ${launched === 1 ? 'fixo lançado' : 'fixos lançados'} para ${MONTHS[new Date().getMonth()]}`), 600);
