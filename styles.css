@@ -263,3 +263,13 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
 .item.sug { cursor: pointer; }
 .item.sug input { width: 20px; height: 20px; accent-color: var(--accent); flex-shrink: 0; }
 .field select { background-image: none; }
+
+/* v1.6: poupanças e investimentos */
+.hlist { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; border-top: 1px solid var(--line, rgba(127,127,127,.18)); padding-top: 8px; }
+.hrow { display: grid; grid-template-columns: 10px 1fr auto auto; align-items: center; gap: 10px; padding: 9px 2px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 10px; }
+.hrow:active { background: rgba(127,127,127,.1); }
+.hrow .dot { width: 10px; height: 10px; border-radius: 50%; }
+.hrow .n { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hrow .k { font-size: 12px; color: var(--muted, #8a8f98); }
+.hrow .v { font-weight: 600; font-size: 15px; min-width: 72px; text-align: right; }
+.accs { display: flex; flex-wrap: wrap; gap: 8px; }

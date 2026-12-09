@@ -1,6 +1,6 @@
 // Service worker: guarda a app em cache para funcionar sem internet.
 // Sempre que mudares algum ficheiro, aumenta o número da versão.
-const CACHE = 'financas-v8';
+const CACHE = 'financas-v9';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

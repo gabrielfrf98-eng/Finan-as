@@ -85,7 +85,7 @@ const GOAL_COLORS = ['#2F6FEB', '#1E9E5A', '#F59E0B', '#E5484D', '#8B5CF6', '#14
 
 /* ---------- Dados ---------- */
 const KEY = 'financas-v1';
-const emptyData = () => ({ tx: [], goals: [], limits: { total: 0, cats: {} }, netStart: 0, fixed: [], fixedLog: {} });
+const emptyData = () => ({ tx: [], goals: [], limits: { total: 0, cats: {} }, netStart: 0, fixed: [], fixedLog: {}, holdings: [], hStart: '', adj: [] });
 let data = load();
 
 function load() {
@@ -146,13 +146,43 @@ function totals(ym) {
 // Efeito de um movimento no dinheiro disponível
 const flow = (t) => (isCarry(t) ? 0 : t.type === 'income' ? t.amount : -t.amount);
 // Património no fim de um dia (inclusive): valor inicial + receitas − despesas (a poupança continua a ser tua)
+/* Poupanças e investimentos (data.holdings): saldos registados num dia (data.hStart).
+   A partir daí cada conta = saldo inicial + poupanças ligadas a ela + atualizações de valor (data.adj).
+   Para datas anteriores, a app reconstrói para trás a partir desse dia. */
+const hasH = () => (data.holdings || []).length > 0 && !!data.hStart;
+// +1 se o movimento cai entre o dia dos saldos e iso, −1 se cai entre iso e esse dia (reconstrução para trás)
+const rel = (date, iso) => (date > data.hStart && date <= iso ? 1 : date <= data.hStart && date > iso ? -1 : 0);
+function holdingAt(h, iso) {
+  let v = h.base;
+  for (const t of data.tx) if (t.type === 'saving' && t.acc === h.id) v += rel(t.date, iso) * t.amount;
+  for (const a of data.adj || []) if (a.h === h.id) v += rel(a.date, iso) * a.amount;
+  return v;
+}
+const gainOf = (h) => (data.adj || []).filter((a) => a.h === h.id && !a.opening).reduce((x, a) => x + a.amount, 0);
 function netWorthAt(iso) {
+  if (hasH()) {
+    let cash = data.netStart || 0, unlinked = 0;
+    for (const t of data.tx) {
+      if (isCarry(t)) continue;
+      const r = rel(t.date, iso);
+      if (!r) continue;
+      cash += r * flow(t);
+      if (t.type === 'saving' && !data.holdings.some((h) => h.id === t.acc)) unlinked += r * t.amount;
+    }
+    return cash + unlinked + data.holdings.reduce((a, h) => a + holdingAt(h, iso), 0)
+      + (data.adj || []).filter((a) => !data.holdings.some((h) => h.id === a.h)).reduce((x, a) => x + rel(a.date, iso) * a.amount, 0);
+  }
   let v = data.netStart || 0;
   for (const t of data.tx) if (t.date <= iso && !isCarry(t)) v += t.type === 'income' ? t.amount : t.type === 'expense' ? -t.amount : 0;
   return v;
 }
 // Total posto de parte (poupança + investimentos + contribuições diretas nos objetivos) até um dia
 function savedAt(iso) {
+  if (hasH()) {
+    let v = data.holdings.reduce((a, h) => a + holdingAt(h, iso), 0);
+    for (const t of data.tx) if (t.type === 'saving' && !data.holdings.some((h) => h.id === t.acc)) v += rel(t.date, iso) * t.amount;
+    return v;
+  }
   let v = 0;
   for (const t of data.tx) if (t.type === 'saving' && t.date <= iso) v += t.amount;
   for (const g of data.goals) for (const c of g.contribs) if (c.date <= iso) v += c.amount;
@@ -220,7 +250,7 @@ function txItem(t) {
     const ic = g ? { icon: 'alvo', color: g.color } : c;
     return `<button class="item" data-act="editTx" data-id="${t.id}">
       ${catIcon(ic)}
-      <span class="t"><b>${esc(t.desc || (g ? g.name : c.name))}</b><span>${g ? 'Poupança · objetivo' : esc(c.name)}${t.fixed ? ' · <i class="tag">Fixo</i>' : ''}</span></span>
+      <span class="t"><b>${esc(t.desc || (g ? g.name : c.name))}</b><span>${(data.holdings || []).find((h) => h.id === t.acc) ? esc(data.holdings.find((h) => h.id === t.acc).name) + (g ? ' · ' + esc(g.name) : '') : g ? 'Poupança · objetivo' : esc(c.name)}${t.fixed ? ' · <i class="tag">Fixo</i>' : ''}</span></span>
       <span class="amt num" style="color:var(--accent)">${eur(t.amount)}</span>
     </button>`;
   }
@@ -478,7 +508,12 @@ function netWorthCard(ym) {
   const y = (v) => H - P - ((v - lo) / (hi - lo || 1)) * (H - 2 * P);
   const line = (k) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[k]).toFixed(1)}`).join('');
   const area = `${line('nw')}L${x(pts.length - 1)},${H - P}L${x(0)},${H - P}Z`;
-  return `<section class="card"><div class="card-head"><h2>Património</h2><button class="link" data-act="netStart">Valor inicial</button></div>
+  const HL = hasH() ? data.holdings.map((h) => ({ h, v: holdingAt(h, today()) })).sort((a, b) => b.v - a.v) : [];
+  const gain = HL.filter((x) => x.h.kind === 'invest').reduce((a, x) => a + gainOf(x.h), 0);
+  const hList = HL.length ? `<div class="hlist">${HL.map(({ h, v }) => `<button class="hrow" data-act="hEdit" data-id="${h.id}">
+      <span class="dot" style="background:${h.color}"></span><span class="n">${esc(h.name)}</span><span class="k">${h.kind === 'invest' ? 'Investimento' : 'Conta'}</span><span class="v num">${eur(v, { decimals: false })}</span></button>`).join('')}</div>
+    ${gain ? `<span class="muted" style="font-size:13px">Ganho/perda dos investimentos desde que registaste os saldos: <b class="num ${gain >= 0 ? 'pos' : 'neg'}">${eur(gain, { sign: true })}</b></span>` : ''}` : '';
+  return `<section class="card"><div class="card-head"><h2>Património</h2><button class="link" data-act="hList">${hasH() ? 'Gerir contas' : 'Adicionar contas'}</button></div>
     <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:8px">
       <span class="num" style="font-size:30px;font-weight:700;letter-spacing:-.02em">${eur(last.nw)}</span>
       <span class="num ${diff >= 0 ? 'pos' : 'neg'}" style="font-size:14px;font-weight:600">${eur(diff, { sign: true, decimals: false })} este mês</span>
@@ -494,6 +529,7 @@ function netWorthCard(ym) {
       <div><span class="label">Disponível</span><span class="v num">${eur(last.nw - last.sv, { decimals: false })}</span></div>
       <div><span class="label">Poupado este mês</span><span class="v num">${eur(totals(ym).sav, { decimals: false })}</span></div>
     </div>
+    ${hList}
   </section>`;
 }
 
@@ -560,10 +596,10 @@ function renderMore() {
     <div class="menu">
       <button data-act="limits">${svg('alvo')}Metas mensais</button>
       <button data-act="fixedList">${svg('repetir')}Fixos mensais${data.fixed.length ? ` <span class="muted" style="margin-left:auto">${data.fixed.length}</span>` : ''}</button>
-      <button data-act="netStart">${svg('balanca')}Património inicial</button>
+      <button data-act="hList">${svg('balanca')}Poupanças e investimentos${hasH() ? ` <span class="muted num" style="margin-left:auto">${eur(savedAt(today()), { decimals: false })}</span>` : ''}</button>
     </div>
     <div class="menu">
-      <button data-act="xlImport">${svg('tabela')}Importar dados do Excel (2026)</button>
+      <button data-act="xlImport">${svg('tabela')}Importar dados de dezembro 2026</button>
       <button data-act="exportJSON">${svg('download')}Guardar cópia de segurança</button>
       <label>${svg('upload')}Restaurar cópia de segurança<input id="importFile" type="file" accept=".json,application/json" hidden></label>
       <button data-act="exportCSV">${svg('tabela')}Exportar movimentos (CSV para Excel)</button>
@@ -573,7 +609,7 @@ function renderMore() {
       <button data-act="demo">${svg('magia')}Carregar dados de exemplo</button>
       <button class="danger" data-act="wipe">${svg('lixo', 'style="color:var(--expense)"')}Apagar todos os dados</button>
     </div>
-    <p class="note">Finanças · versão 1.5</p>`;
+    <p class="note">Finanças · versão 1.6</p>`;
   document.getElementById('importFile').addEventListener('change', importJSON);
 }
 
@@ -605,7 +641,10 @@ function openTxSheet(tx) {
 function drawTxSheet() {
   const d = draft, list = CATS[d.type];
   if (!list.some((c) => c.id === d.cat)) d.cat = list[0].id;
-  if (d.type !== 'saving') d.goal = '';
+  if (d.type !== 'saving') { d.goal = ''; d.acc = ''; }
+  const accBtns = d.type === 'saving' && hasH() ? data.holdings.map((h) => `
+      <button class="cat" data-act="txAcc" data-id="${h.id}" aria-pressed="${d.acc === h.id}" style="${d.acc === h.id ? `border-color:${h.color}` : ''}">
+        ${catIcon({ icon: h.kind === 'invest' ? 'grafico' : 'cofre', color: h.color })}<span>${esc(h.name)}</span></button>`).join('') : '';
   const goalBtns = d.type === 'saving' ? data.goals.map((g) => `
       <button class="cat" data-act="txGoal" data-id="${g.id}" aria-pressed="${d.goal === g.id}" style="${d.goal === g.id ? `border-color:${g.color}` : ''}">
         ${catIcon({ icon: 'alvo', color: g.color })}<span>${esc(g.name)}</span></button>`).join('') : '';
@@ -619,8 +658,9 @@ function drawTxSheet() {
     </div>
     <div class="amount num ${d.type === 'income' ? 'pos' : ''}" style="${d.type === 'saving' ? 'color:var(--accent)' : ''}" aria-live="polite">${eur(cents)}</div>
     ${d.type === 'income' && d.cat === 'transitado' ? `<span class="muted" style="font-size:13px;text-align:center;margin-top:-10px">O saldo do mês anterior fica registado, mas não conta como receita. A app já soma os meses sozinha.</span>` : ''}
-    ${d.type === 'saving' ? `<span class="muted" style="font-size:13px;text-align:center;margin-top:-10px">Não conta como despesa: continua a fazer parte do teu património.${data.goals.length ? ' Podes ligá-la a um objetivo.' : ''}</span>` : ''}
-    <div class="cats" role="group" aria-label="Categoria">${list.map((c) => `
+    ${d.type === 'saving' ? `<span class="muted" style="font-size:13px;text-align:center;margin-top:-10px">Não conta como despesa: continua a fazer parte do teu património.${hasH() ? ' Escolhe para onde vai o dinheiro.' : data.goals.length ? ' Podes ligá-la a um objetivo.' : ''}</span>` : ''}
+    ${accBtns ? `<div class="cats" role="group" aria-label="Conta de destino">${accBtns}</div>${data.goals.length ? '<span class="muted" style="font-size:12px;margin-bottom:-8px">Objetivo (opcional)</span>' : ''}` : ''}
+    <div class="cats" role="group" aria-label="Categoria">${(accBtns ? [] : list).map((c) => `
       <button class="cat" data-act="txCat" data-id="${c.id}" aria-pressed="${d.cat === c.id && !d.goal}" style="${d.cat === c.id && !d.goal ? `border-color:${c.color}` : ''}">
         ${catIcon(c)}<span>${esc(c.name)}</span></button>`).join('')}${goalBtns}</div>
     <div class="row2">
@@ -694,6 +734,7 @@ function launchFixed(force = false) {
     if (log.includes(f.id) || (!force && (f.day > d || (f.from && ym < f.from)))) continue;
     const t = { id: uid(), type: f.type, cat: f.cat, amount: f.amount, desc: f.desc, date: dayOf(ym, f.day), created: new Date().toISOString(), fixed: f.id };
     if (f.goal) t.goal = f.goal;
+    if (f.acc) t.acc = f.acc;
     data.tx.push(t); log.push(f.id); n++;
   }
   if (n) save();
@@ -731,7 +772,7 @@ function fixedRow(f) {
   const c = catById(f.cat);
   const sign = f.type === 'income' ? '+' : f.type === 'saving' ? '' : '−';
   return `<button class="item" data-act="fixedEdit" data-id="${f.id}">${catIcon(c)}
-    <span class="t"><b>${esc(f.desc || c.name)}</b><span>${esc(c.name)} · dia ${f.day}</span></span>
+    <span class="t"><b>${esc(f.desc || c.name)}</b><span>${f.acc && (data.holdings || []).find((h) => h.id === f.acc) ? esc(data.holdings.find((h) => h.id === f.acc).name) : esc(c.name)} · dia ${f.day}</span></span>
     <span class="amt num" style="color:${f.type === 'income' ? 'var(--income)' : f.type === 'saving' ? 'var(--accent)' : 'var(--text)'}">${sign}${eur(f.amount)}</span></button>`;
 }
 function openFixedList() {
@@ -764,6 +805,7 @@ function openFixedForm(f) {
       <label class="field">Dia do mês<input id="fxDay" inputmode="numeric" value="${f.day}" maxlength="2"></label>
     </div>
     <label class="field">Categoria<select id="fxCat">${opts(f.type)}</select></label>
+    ${hasH() ? `<label class="field" id="fxAccWrap" ${f.type === 'saving' ? '' : 'hidden'}>Conta de destino (poupança)<select id="fxAcc"><option value="">—</option>${data.holdings.map((h) => `<option value="${h.id}" ${h.id === f.acc ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select></label>` : ''}
     <button class="btn" data-act="fixedSave">Guardar</button>
     ${isNew ? '' : `<button class="btn danger" data-act="fixedDel">Apagar fixo</button>`}
   `, (s) => { s.dataset.id = f.id || ''; s.dataset.type = f.type; });
@@ -781,6 +823,45 @@ function openFixedSuggest() {
       <button class="btn" data-act="fixedAddSug">Adicionar selecionados</button>`
     : `<div class="empty">Não encontrei movimentos que se repitam todos os meses. Precisas de pelo menos 3 meses de registos.</div>`}
   `);
+}
+
+/* ---------- Poupanças e investimentos ---------- */
+const H_COLORS = ['#2F6FEB', '#1E9E5A', '#F59E0B', '#8B5CF6', '#14B8A6', '#EC4899', '#E5484D', '#64748B'];
+function openHoldings() {
+  const H = (data.holdings || []).map((h) => ({ h, v: holdingAt(h, today()) }));
+  const sum = (k) => H.filter((x) => !k || x.h.kind === k).reduce((a, x) => a + x.v, 0);
+  openSheet(`
+    <div class="sheet-top"><button class="link" data-act="close">Fechar</button><h2>Poupanças e investimentos</h2><button class="link" data-act="hNew">Nova</button></div>
+    <span class="muted" style="font-size:14px">Os saldos que tens de lado. As poupanças que registas com o botão + somam-se à conta escolhida. Nos investimentos, atualiza o valor de vez em quando para veres o ganho ou a perda.</span>
+    ${H.length ? `<div class="list">${H.map(({ h, v }) => `<button class="item" data-act="hEdit" data-id="${h.id}">
+        ${catIcon({ icon: h.kind === 'invest' ? 'grafico' : 'cofre', color: h.color })}
+        <span class="t"><b>${esc(h.name)}</b><span>${h.kind === 'invest' ? 'Investimento' : 'Conta'}${gainOf(h) ? ` · <span class="${gainOf(h) >= 0 ? 'pos' : 'neg'}">${eur(gainOf(h), { sign: true, decimals: false })}</span>` : ''}</span></span>
+        <span class="amt num">${eur(v)}</span></button>`).join('')}</div>
+      <div class="ygrid" style="background:var(--card-2);border-radius:14px;padding:12px">
+        <div><span>Total investimentos</span><b class="num">${eur(sum('invest'))}</b></div>
+        <div><span>Contas</span><b class="num">${eur(sum('cash'))}</b></div>
+        <div><span>Total</span><b class="num" style="color:var(--accent)">${eur(sum())}</b></div>
+        <div><span>Saldos registados em</span><b>${data.hStart ? data.hStart.split('-').reverse().join('/') : '—'}</b></div>
+      </div>` : `<div class="empty">Ainda não tens contas. Toca em "Nova" para adicionar.</div>`}
+  `);
+}
+function openHoldingForm(h) {
+  const isNew = !h;
+  h = h || { name: '', kind: 'invest', base: 0, color: H_COLORS[(data.holdings || []).length % H_COLORS.length] };
+  const cur = isNew ? 0 : holdingAt(h, today());
+  openSheet(`
+    <div class="sheet-top"><button class="link" data-act="hList">Voltar</button><h2>${isNew ? 'Nova conta' : esc(h.name)}</h2><button class="link" data-act="hSave">Guardar</button></div>
+    <label class="field">Nome<input id="hName" value="${esc(h.name)}" placeholder="Ex.: XTB" maxlength="40"></label>
+    <div class="seg" role="group" aria-label="Tipo">
+      <button class="${h.kind === 'cash' ? 'on' : ''}" data-act="hKind" data-k="cash">Conta / poupança</button>
+      <button class="${h.kind === 'invest' ? 'on' : ''}" data-act="hKind" data-k="invest">Investimento</button>
+    </div>
+    <label class="field">Valor atual (€)<input id="hValue" inputmode="decimal" value="${cur ? (cur / 100).toFixed(2).replace('.', ',') : ''}" placeholder="0,00"></label>
+    ${isNew ? '' : `<span class="muted" style="font-size:13px">Se o valor mudou sem teres registado nada (juros, valorização, queda), escreve o valor novo: a diferença fica registada como ganho ou perda de hoje.${gainOf(h) ? ` Até agora: <b class="${gainOf(h) >= 0 ? 'pos' : 'neg'}">${eur(gainOf(h), { sign: true })}</b>.` : ''}</span>`}
+    <div class="field">Cor<div class="colors">${H_COLORS.map((c) => `<button data-act="hColor" data-c="${c}" class="${c === h.color ? 'on' : ''}" style="background:${c}" aria-label="Cor ${c}"></button>`).join('')}</div></div>
+    <button class="btn" data-act="hSave">Guardar</button>
+    ${isNew ? '' : `<button class="btn danger" data-act="hDel">Apagar conta</button>`}
+  `, (s) => { s.dataset.id = h.id || ''; s.dataset.kind = h.kind; s.dataset.color = h.color; });
 }
 
 /* ---------- Avisos ---------- */
@@ -817,7 +898,8 @@ const actions = {
   editTx: (el) => openTxSheet(data.tx.find((t) => t.id === el.dataset.id)),
   txType: (el) => { syncDraftFields(); draft.type = el.dataset.t; drawTxSheet(); },
   txCat: (el) => { syncDraftFields(); draft.cat = el.dataset.id; draft.goal = ''; drawTxSheet(); },
-  txGoal: (el) => { syncDraftFields(); draft.cat = 'poupanca'; draft.goal = el.dataset.id; drawTxSheet(); },
+  txGoal: (el) => { syncDraftFields(); if (!draft.acc) draft.cat = 'poupanca'; draft.goal = draft.goal === el.dataset.id && hasH() ? '' : el.dataset.id; drawTxSheet(); },
+  txAcc: (el) => { syncDraftFields(); const h = data.holdings.find((x) => x.id === el.dataset.id); draft.acc = h.id; draft.cat = h.kind === 'invest' ? 'investimentos' : 'poupanca'; drawTxSheet(); },
   key: (el) => {
     syncDraftFields();
     const k = el.dataset.k;
@@ -831,6 +913,8 @@ const actions = {
     if (!amount) return toast('Escreve um valor primeiro.');
     const tx = { id: draft.id || uid(), type: draft.type, amount, cat: draft.cat, desc: draft.desc.trim(), date: draft.date, created: draft.created || new Date().toISOString() };
     if (tx.type === 'saving' && draft.goal) tx.goal = draft.goal;
+    if (tx.type === 'saving' && draft.acc) tx.acc = draft.acc;
+    if (tx.type === 'saving' && hasH() && !draft.acc) return toast('Escolhe a conta para onde vai a poupança.');
     const g = tx.goal && data.goals.find((x) => x.id === tx.goal);
     const before = g ? goalCurrent(g) : 0;
     const i = data.tx.findIndex((t) => t.id === tx.id);
@@ -882,6 +966,44 @@ const actions = {
 
   // Metas e dados
   limits: openLimitsSheet,
+  hList: openHoldings,
+  hNew: () => openHoldingForm(),
+  hEdit: (el) => openHoldingForm(data.holdings.find((h) => h.id === el.dataset.id)),
+  hKind: (el) => { const s = sheetEl.querySelector('.sheet'); s.dataset.kind = el.dataset.k; s.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b === el)); },
+  hColor: (el) => { const s = sheetEl.querySelector('.sheet'); s.dataset.color = el.dataset.c; s.querySelectorAll('.colors button').forEach((b) => b.classList.toggle('on', b === el)); },
+  hSave: () => {
+    const s = sheetEl.querySelector('.sheet');
+    const name = document.getElementById('hName').value.trim();
+    const raw = document.getElementById('hValue').value.trim();
+    const value = raw === '' || /^0+([.,]0+)?$/.test(raw) ? 0 : parseEuro(raw);
+    if (!name) return toast('Indica o nome.');
+    data.holdings = data.holdings || []; data.adj = data.adj || [];
+    let h = data.holdings.find((x) => x.id === s.dataset.id);
+    if (!h) {
+      // os saldos contam como estavam no fim de ontem: o que registares a partir de hoje soma-se
+      const first = !data.hStart;
+      if (first) { const y = new Date(); y.setDate(y.getDate() - 1); data.hStart = isoDate(y); }
+      // conta nova depois do dia dos saldos: entra como valor nesse dia (base) — mas só conta a partir de hoje
+      h = { id: uid(), name, kind: s.dataset.kind, color: s.dataset.color, base: 0 };
+      data.holdings.push(h);
+      if (first || today() <= data.hStart) h.base = value;
+      else if (value) data.adj.push({ id: uid(), h: h.id, date: today(), amount: value, opening: true });
+    } else {
+      Object.assign(h, { name, kind: s.dataset.kind, color: s.dataset.color });
+      const diff = value - holdingAt(h, today());
+      if (diff) {
+        if (today() <= data.hStart) h.base += diff; // ainda no dia dos saldos: é só uma correção
+        else data.adj.push({ id: uid(), h: h.id, date: today(), amount: diff });
+      }
+    }
+    save(); openHoldings(); render(); toast('Guardado');
+  },
+  hDel: () => {
+    const id = sheetEl.querySelector('.sheet').dataset.id;
+    if (!confirm('Apagar esta conta? As poupanças registadas ficam, mas deixam de estar ligadas a ela.')) return;
+    data.holdings = data.holdings.filter((h) => h.id !== id); data.adj = (data.adj || []).filter((a) => a.h !== id);
+    save(); openHoldings(); render();
+  },
   fixedList: openFixedList,
   fixedNew: () => openFixedForm(),
   fixedEdit: (el) => openFixedForm(data.fixed.find((f) => f.id === el.dataset.id)),
@@ -890,6 +1012,7 @@ const actions = {
     const s = sheetEl.querySelector('.sheet'); s.dataset.type = el.dataset.t;
     s.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b === el));
     document.getElementById('fxCat').innerHTML = CATS[el.dataset.t].map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+    const w = document.getElementById('fxAccWrap'); if (w) w.hidden = el.dataset.t !== 'saving';
   },
   fixedSave: () => {
     const s = sheetEl.querySelector('.sheet');
@@ -897,6 +1020,8 @@ const actions = {
     const day = Math.min(31, Math.max(1, parseInt(document.getElementById('fxDay').value, 10) || 1));
     if (!amount) return toast('Indica o valor.');
     const f = { id: s.dataset.id || uid(), type: s.dataset.type, cat: document.getElementById('fxCat').value, amount, desc: document.getElementById('fxDesc').value.trim(), day };
+    const fa = document.getElementById('fxAcc');
+    if (f.type === 'saving' && fa && fa.value) { f.acc = fa.value; f.cat = data.holdings.find((h) => h.id === f.acc).kind === 'invest' ? 'investimentos' : 'poupanca'; }
     const i = data.fixed.findIndex((x) => x.id === f.id);
     i >= 0 ? (data.fixed[i] = f) : (data.fixed.push(f), markIfPresent(f));
     save(); openFixedList(); toast('Fixo guardado');
@@ -916,7 +1041,7 @@ const actions = {
   // Dados do Excel guardados encriptados no site: só quem tem o código os consegue abrir
   xlImport: () => openSheet(`
     <div class="sheet-top"><button class="link" data-act="close">Cancelar</button><h2>Importar do Excel</h2><span style="min-width:70px"></span></div>
-    <span class="muted" style="font-size:14px">Escreve o código que recebeste. Os movimentos de 2026 substituem os dados que estão agora na app.</span>
+    <span class="muted" style="font-size:14px">Escreve o código que recebeste. Os movimentos de dezembro de 2026 e os saldos das tuas contas substituem os dados que estão agora na app.</span>
     <label class="field">Código<input id="xlCode" autocapitalize="characters" autocomplete="off" placeholder="XXXX-XXXX-XXXX" style="text-transform:uppercase;letter-spacing:.08em"></label>
     <button class="btn" data-act="xlDo">Importar</button>`),
   xlDo: async (el) => {
@@ -930,7 +1055,7 @@ const actions = {
       const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(f.salt), iterations: f.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(f.iv) }, key, b64(f.data));
       const d = JSON.parse(new TextDecoder().decode(plain));
-      data = Object.assign(emptyData(), d); migrate(); save(); closeSheet(); ui.month = ymOf(today()); go('home');
+      data = Object.assign(emptyData(), d); migrate(); migrate16(); save(); closeSheet(); ui.month = ymOf(today()); go('home');
       toast(`${d.tx.length} movimentos importados`);
     } catch (err) {
       el.disabled = false; el.textContent = 'Importar';
@@ -988,7 +1113,7 @@ function importJSON(e) {
     const d = JSON.parse(txt);
     if (!Array.isArray(d.tx) || !Array.isArray(d.goals)) throw new Error();
     if (!confirm(`Restaurar ${d.tx.length} movimentos e ${d.goals.length} objetivos? Os dados atuais serão substituídos.`)) return;
-    data = Object.assign(emptyData(), d); migrate(); save(); go('home'); toast('Cópia restaurada');
+    data = Object.assign(emptyData(), d); migrate(); migrate16(); save(); go('home'); toast('Cópia restaurada');
   }).catch(() => toast('Este ficheiro não é uma cópia válida.'));
 }
 
@@ -1080,8 +1205,29 @@ function migrate() {
   data.migr15 = true; save();
 }
 
+// v1.6: a app passa a ser para 2027 em diante. Dos dados importados do Excel fica só dezembro de 2026 (teste)
+// e entram os saldos de poupança e investimentos (fim do dia 8 de dezembro de 2026).
+function migrate16() {
+  if (data.migr16) return;
+  const imported = data.tx.some((t) => /^xl2026/.test(t.id));
+  if (imported) {
+    data.tx = data.tx.filter((t) => !/^xl2026(0[1-9]|1[01])/.test(t.id));
+    for (const k of Object.keys(data.fixedLog || {})) if (k < '2026-12') delete data.fixedLog[k];
+    if (!hasH()) {
+      data.hStart = '2026-12-08'; data.netStart = 0; data.adj = [];
+      data.holdings = [
+        ['Vila do Conde', 'cash', 69000, '#1E9E5A'], ['Guimarães', 'cash', 0, '#14B8A6'],
+        ['Associação Mutualista', 'invest', 44000, '#F59E0B'], ['XTB', 'invest', 246000, '#2F6FEB'],
+        ['Revolut', 'invest', 4000, '#64748B'], ['Trade Republic', 'invest', 430000, '#8B5CF6']
+      ].map(([name, kind, base, color], i) => ({ id: 'h' + (i + 1), name, kind, base, color }));
+    }
+  }
+  data.migr16 = true; save();
+}
+
 /* ---------- Arranque ---------- */
 migrate();
+migrate16();
 const launched = launchFixed();
 render();
 if (launched) setTimeout(() => toast(`${launched} ${launched === 1 ? 'fixo lançado' : 'fixos lançados'} para ${MONTHS[new Date().getMonth()]}`), 600);
