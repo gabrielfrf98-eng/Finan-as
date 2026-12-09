@@ -284,6 +284,57 @@ const viewSeg = () => `<div class="seg" role="group" aria-label="Vista">
   <button class="${ui.view === 'month' ? 'on' : ''}" data-act="view" data-v="month">Mês</button>
   <button class="${ui.view === 'year' ? 'on' : ''}" data-act="view" data-v="year">Ano</button></div>`;
 
+/* ---------- Previsão do próximo mês ----------
+   Receitas: só os fixos (previsão prudente). Despesas: fixos + média móvel dos gastos variáveis
+   dos últimos 3 meses com registos. Poupança: fixos de poupança ou, se não houver, a média. */
+function forecast(ym) {
+  const next = addMonths(ym, 1);
+  const active = (data.fixed || []).filter((f) => !f.from || f.from <= next);
+  const fixedKeys = new Set(active.map((f) => `${f.type}|${f.cat}`));
+  // usa os meses completos; o mês atual só entra se ainda não houver nenhum completo (projetado para o mês inteiro)
+  const cur = ymOf(today()), all = [...new Set(data.tx.map((t) => ymOf(t.date)))].filter((m) => m <= ym).sort();
+  const full = all.filter((m) => m < cur);
+  const months = (full.length ? full : all).slice(-3);
+  const n = months.length || 1;
+  const [yy, mm] = cur.split('-').map(Number), dim = new Date(yy, mm, 0).getDate(), dNow = Number(today().slice(8));
+  const scale = (m) => (m === cur ? dim / Math.max(dNow, 1) : 1);
+  const sumF = (type) => active.filter((f) => f.type === type).reduce((a, f) => a + f.amount, 0);
+  const inc = sumF('income'), fixExp = sumF('expense');
+  const varCats = {};
+  let savHist = 0;
+  for (const t of data.tx) {
+    if (!months.includes(ymOf(t.date))) continue;
+    if (t.type === 'saving') savHist += t.amount;
+    if (t.type !== 'expense' || t.fixed || fixedKeys.has(`expense|${t.cat}`)) continue;
+    varCats[t.cat] = (varCats[t.cat] || 0) + t.amount * scale(ymOf(t.date));
+  }
+  const cats = Object.entries(varCats).map(([id, v]) => ({ cat: catById(id), v: Math.round(v / n) })).sort((a, b) => b.v - a.v);
+  const varExp = cats.reduce((a, c) => a + c.v, 0);
+  const sav = sumF('saving') || Math.round(savHist / n);
+  // fixos deste mês que ainda vão entrar
+  const log = (data.fixedLog || {})[ym] || [];
+  const pending = active.filter((f) => (!f.from || f.from <= ym) && !log.includes(f.id)).reduce((a, f) => a + (f.type === 'income' ? f.amount : -f.amount), 0);
+  // o que ainda falta gastar este mês (pela média), para estimar o transitado
+  const spentVar = txOfMonth(ym).filter((t) => t.type === 'expense' && !t.fixed && !fixedKeys.has(`expense|${t.cat}`)).reduce((a, t) => a + t.amount, 0);
+  const rest = ym === cur ? Math.max(0, varExp - spentVar) : 0;
+  const carry = carryIn(ym) + totals(ym).bal + pending - rest;
+  return { next, inc, fixExp, varExp, sav, cats, n, months, bal: inc - fixExp - varExp - sav, carry, rest, proj: months.includes(cur) };
+}
+function forecastCard(ym) {
+  const F = forecast(ym), mName = MONTHS[Number(F.next.slice(5)) - 1];
+  const row = (l, v, cls = '') => `<div class="fc-row"><span>${l}</span><span class="num ${cls}">${eur(v, { sign: true })}</span></div>`;
+  return `<section class="card fc"><div class="card-head"><h2>Previsão para ${mName}</h2><span class="tag">estimativa</span></div>
+    <div class="fc-top"><div><span class="label">Saldo previsto do mês</span><span class="num big2 ${F.bal >= 0 ? 'pos' : 'neg'}">${eur(F.bal)}</span></div>
+      <div style="text-align:right"><span class="label">Com o transitado</span><span class="num big2">${eur(F.carry + F.bal)}</span></div></div>
+    ${row('Receitas fixas', F.inc, 'pos')}
+    ${F.fixExp ? row('Despesas fixas', -F.fixExp, 'neg') : ''}
+    ${row(F.proj ? 'Gastos do dia a dia (ritmo deste mês)' : `Gastos do dia a dia (média de ${F.n} ${F.n === 1 ? 'mês' : 'meses'})`, -F.varExp, 'neg')}
+    ${F.sav ? row('Poupança', -F.sav) : ''}
+    ${F.cats.length ? `<div class="fc-cats">${F.cats.slice(0, 5).map((c) => `<span><i style="background:${c.cat.color}"></i>${esc(c.cat.name)} <b class="num">${eur(c.v, { decimals: false })}</b></span>`).join('')}</div>` : ''}
+    <span class="muted" style="font-size:12.5px">Transitado previsto de ${MONTHS[Number(ym.slice(5)) - 1]}: ${eur(F.carry)}${F.rest ? ` (já conta com mais ${eur(F.rest, { decimals: false })} de gastos até ao fim do mês)` : ''}. Receitas extra não entram. ${F.proj ? 'Por agora a previsão usa o ritmo de gastos deste mês; a partir de janeiro passa a usar a média dos meses completos (até 3).' : F.n < 3 ? 'Com mais meses registados, a média fica mais fiável.' : ''}</span>
+  </section>`;
+}
+
 function renderHome() {
   if (ui.view === 'year') return renderYear();
   const ym = ui.month, T = totals(ym), cats = byCategory(ym);
@@ -314,6 +365,8 @@ function renderHome() {
       <div class="subbar"><span style="width:${pct}%;background:${left < 0 ? 'var(--expense)' : '#14B8A6'}"></span></div>
       <span class="muted" style="font-size:14px">Gasto em Transporte: <b class="num">${eur(fuel)}</b> · ${left >= 0 ? `sobram <b class="num pos">${eur(left)}</b>` : `passaste <b class="num neg">${eur(-left)}</b> do subsídio`}</span></section>`;
   }
+
+  if (ym === ymOf(today())) html += forecastCard(ym);
 
   // Donut das despesas por categoria
   if (cats.length) {
@@ -629,7 +682,7 @@ function renderMore() {
       <button data-act="demo">${svg('magia')}Carregar dados de exemplo</button>
       <button class="danger" data-act="wipe">${svg('lixo', 'style="color:var(--expense)"')}Apagar todos os dados</button>
     </div>
-    <p class="note">Finanças · versão 1.7</p>`;
+    <p class="note">Finanças · versão 1.8</p>`;
   document.getElementById('importFile').addEventListener('change', importJSON);
 }
 
