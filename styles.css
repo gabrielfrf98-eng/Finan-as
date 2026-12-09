@@ -273,3 +273,8 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
 .hrow .k { font-size: 12px; color: var(--muted, #8a8f98); }
 .hrow .v { font-weight: 600; font-size: 15px; min-width: 72px; text-align: right; }
 .accs { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* v1.7: subsídio e combustível */
+.subbar { height: 10px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.subbar span { display: block; height: 100%; border-radius: 6px; }
+b.num { white-space: nowrap; }

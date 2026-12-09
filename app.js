@@ -58,6 +58,7 @@ const CATS = {
   ],
   income: [
     { id: 'salario', name: 'Salário', icon: 'mala', color: '#1E9E5A' },
+    { id: 'subsidio', name: 'Subsídio de alimentação', icon: 'talheres', color: '#14B8A6' },
     { id: 'extra', name: 'Rendimentos extra', icon: 'mais', color: '#F59E0B' },
     { id: 'rendinvest', name: 'Investimentos', icon: 'grafico', color: '#8B5CF6' },
     { id: 'outras', name: 'Outras receitas', icon: 'presente', color: '#8E8E99' },
@@ -143,6 +144,14 @@ function totals(ym) {
   // bal = o que sobra disponível depois de despesas e poupança
   return { inc, exp, sav, bal: inc - exp - sav, rate: inc > 0 ? Math.round((sav / inc) * 100) : null };
 }
+// Saldo transitado de um mês: se registaste um à mão nesse mês, vale esse; senão é o do mês anterior + o que sobrou nele
+function carryIn(ym) {
+  const own = txOfMonth(ym).filter(isCarry);
+  if (own.length) return own.reduce((a, t) => a + t.amount, 0);
+  const prev = addMonths(ym, -1);
+  if (!data.tx.some((t) => t.date < `${ym}-01`)) return 0;
+  return carryIn(prev) + totals(prev).bal;
+}
 // Efeito de um movimento no dinheiro disponível
 const flow = (t) => (isCarry(t) ? 0 : t.type === 'income' ? t.amount : -t.amount);
 // Património no fim de um dia (inclusive): valor inicial + receitas − despesas (a poupança continua a ser tua)
@@ -161,7 +170,8 @@ function holdingAt(h, iso) {
 const gainOf = (h) => (data.adj || []).filter((a) => a.h === h.id && !a.opening).reduce((x, a) => x + a.amount, 0);
 function netWorthAt(iso) {
   if (hasH()) {
-    let cash = data.netStart || 0, unlinked = 0;
+    const hm = ymOf(data.hStart);
+    let cash = carryIn(hm) + txOfMonth(hm).filter((t) => t.date <= data.hStart).reduce((a, t) => a + flow(t), 0), unlinked = 0;
     for (const t of data.tx) {
       if (isCarry(t)) continue;
       const r = rel(t.date, iso);
@@ -281,7 +291,7 @@ function renderHome() {
 
   html += `<section class="card hero" aria-label="Resumo do mês">
     <div><div class="label">Disponível este mês</div><div class="big num">${eur(T.bal)}</div>
-      <div class="label" style="margin-top:4px">Acumulado desde janeiro: <b class="num" style="color:#fff">${eur(Array.from({ length: Number(ym.slice(5)) }, (_, i) => totals(`${ym.slice(0, 4)}-${pad(i + 1)}`).bal).reduce((a, b) => a + b, 0))}</b></div></div>
+      ${(() => { const c = carryIn(ym); return c ? `<div class="label" style="margin-top:4px">Com o transitado de ${MONTHS[Number(addMonths(ym, -1).slice(5)) - 1].toLowerCase()} (${eur(c)}): <b class="num" style="color:#fff">${eur(c + T.bal)}</b></div>` : ''; })()}</div>
     <div class="hero-grid">
       <div><span class="label">Receitas</span><span class="v num inc">${eur(T.inc, { decimals: false })}</span></div>
       <div><span class="label">Despesas</span><span class="v num exp">${eur(T.exp, { decimals: false })}</span></div>
@@ -293,6 +303,16 @@ function renderHome() {
       <span>Toca no botão + para registar a primeira despesa ou receita.</span>
       <button class="btn secondary small" data-act="demo">Experimentar com dados de exemplo</button></section>`;
     view.innerHTML = html; return;
+  }
+
+  // Subsídio de alimentação usado para o combustível
+  const sub = txOfMonth(ym).filter((t) => t.type === 'income' && t.cat === 'subsidio').reduce((a, t) => a + t.amount, 0);
+  if (sub) {
+    const fuel = txOfMonth(ym).filter((t) => t.type === 'expense' && t.cat === 'transportes').reduce((a, t) => a + t.amount, 0);
+    const pct = Math.min(100, Math.round((fuel / sub) * 100)), left = sub - fuel;
+    html += `<section class="card"><div class="card-head"><h2>Subsídio e combustível</h2><span class="muted num" style="font-size:13px">${eur(sub, { decimals: false })} recebidos</span></div>
+      <div class="subbar"><span style="width:${pct}%;background:${left < 0 ? 'var(--expense)' : '#14B8A6'}"></span></div>
+      <span class="muted" style="font-size:14px">Gasto em Transporte: <b class="num">${eur(fuel)}</b> · ${left >= 0 ? `sobram <b class="num pos">${eur(left)}</b>` : `passaste <b class="num neg">${eur(-left)}</b> do subsídio`}</span></section>`;
   }
 
   // Donut das despesas por categoria
@@ -609,7 +629,7 @@ function renderMore() {
       <button data-act="demo">${svg('magia')}Carregar dados de exemplo</button>
       <button class="danger" data-act="wipe">${svg('lixo', 'style="color:var(--expense)"')}Apagar todos os dados</button>
     </div>
-    <p class="note">Finanças · versão 1.6</p>`;
+    <p class="note">Finanças · versão 1.7</p>`;
   document.getElementById('importFile').addEventListener('change', importJSON);
 }
 
@@ -1055,7 +1075,7 @@ const actions = {
       const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(f.salt), iterations: f.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(f.iv) }, key, b64(f.data));
       const d = JSON.parse(new TextDecoder().decode(plain));
-      data = Object.assign(emptyData(), d); migrate(); migrate16(); save(); closeSheet(); ui.month = ymOf(today()); go('home');
+      data = Object.assign(emptyData(), d); migrate(); migrate16(); migrate17(); save(); closeSheet(); ui.month = ymOf(today()); go('home');
       toast(`${d.tx.length} movimentos importados`);
     } catch (err) {
       el.disabled = false; el.textContent = 'Importar';
@@ -1113,7 +1133,7 @@ function importJSON(e) {
     const d = JSON.parse(txt);
     if (!Array.isArray(d.tx) || !Array.isArray(d.goals)) throw new Error();
     if (!confirm(`Restaurar ${d.tx.length} movimentos e ${d.goals.length} objetivos? Os dados atuais serão substituídos.`)) return;
-    data = Object.assign(emptyData(), d); migrate(); migrate16(); save(); go('home'); toast('Cópia restaurada');
+    data = Object.assign(emptyData(), d); migrate(); migrate16(); migrate17(); save(); go('home'); toast('Cópia restaurada');
   }).catch(() => toast('Este ficheiro não é uma cópia válida.'));
 }
 
@@ -1225,9 +1245,31 @@ function migrate16() {
   data.migr16 = true; save();
 }
 
+// v1.7: dezembro de 2026 com o salário e o subsídio, e fixos para 2027
+function migrate17() {
+  if (data.migr17 || !data.tx.some((t) => /^xl2026/.test(t.id))) return;
+  const c = data.tx.find((t) => t.id === 'xl202612122');
+  if (c) Object.assign(c, { cat: 'transitado', amount: 79599, desc: 'Resultados transitados' });
+  const add = (id, cat, amount, desc, date, fixed) => data.tx.some((t) => t.id === id) || data.tx.push({ id, type: 'income', cat, amount, desc, date, created: `${date}T12:00:00.000Z`, ...(fixed ? { fixed } : {}) });
+  const fx = [
+    { id: 'fxSal', type: 'income', cat: 'salario', amount: 110974, desc: 'Salário', day: 23 },
+    { id: 'fxSub', type: 'income', cat: 'subsidio', amount: 25998, desc: 'Subsídio de alimentação', day: 23 },
+    { id: 'fxSubR', type: 'income', cat: 'subsidio', amount: 17070, desc: 'Resto do subsídio do mês anterior', day: 1, from: '2027-01' }
+  ];
+  data.fixed = data.fixed || []; data.fixedLog = data.fixedLog || {};
+  for (const f of fx) if (!data.fixed.some((x) => x.id === f.id)) data.fixed.push(f);
+  add('dez26sal', 'salario', 110974, 'Salário', '2026-12-23', 'fxSal');
+  add('dez26sub', 'subsidio', 25998, 'Subsídio de alimentação', '2026-12-23', 'fxSub');
+  add('dez26subr', 'subsidio', 17070, 'Resto do subsídio de novembro', '2026-12-01');
+  const log = (data.fixedLog['2026-12'] = data.fixedLog['2026-12'] || []);
+  for (const id of ['fxSal', 'fxSub', 'fxSubR']) log.includes(id) || log.push(id);
+  data.migr17 = true; save();
+}
+
 /* ---------- Arranque ---------- */
 migrate();
 migrate16();
+migrate17();
 const launched = launchFixed();
 render();
 if (launched) setTimeout(() => toast(`${launched} ${launched === 1 ? 'fixo lançado' : 'fixos lançados'} para ${MONTHS[new Date().getMonth()]}`), 600);
